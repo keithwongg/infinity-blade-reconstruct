@@ -1,6 +1,6 @@
 FROM nginx:1.27-alpine
 
-RUN printf '%s\n' \
+RUN mkdir -p /data && printf '%s\n' \
   'server {' \
   '    listen 8080;' \
   '    server_name _;' \
@@ -9,6 +9,13 @@ RUN printf '%s\n' \
   '    gzip on;' \
   '    gzip_types application/javascript text/css application/wasm;' \
   '    add_header Cache-Control "no-cache";' \
+  '    location = /infinity-blade-1-0-12.apk {' \
+  '        alias /data/infinity-blade-1-0-12.apk;' \
+  '        default_type application/octet-stream;' \
+  '        add_header Accept-Ranges bytes;' \
+  '        add_header Cache-Control "public, max-age=86400";' \
+  '        gzip off;' \
+  '    }' \
   '    location / {' \
   '        try_files $uri $uri/ =404;' \
   '    }' \

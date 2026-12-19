@@ -83,5 +83,10 @@ One-time setup:
    fly tokens create deploy -a infinity-blade-reconstruct
    ```
 2. Add the token as repository secret `FLY_API_TOKEN` under **Settings → Secrets and variables → Actions** on GitHub.
-3. Push to `master` (or trigger **Deploy to Fly.io** manually from the Actions tab). On the deployed site, users drag-and-drop or select their own local `infinity-blade-1-0-12.apk`.
+3. Push to `master` — GitHub Actions provisions the 2 GB `ib_assets` Fly Volume mounted at `/data` and deploys the app.
+4. Upload `infinity-blade-1-0-12.apk` once to the mounted Fly Volume (persists across all future deploys):
+   ```bash
+   fly sftp put infinity-blade-1-0-12.apk /data/infinity-blade-1-0-12.apk -a infinity-blade-reconstruct
+   ```
+   Nginx serves `/data/infinity-blade-1-0-12.apk` over HTTP `Range` requests so players load straight into the game with no manual upload prompt.
 

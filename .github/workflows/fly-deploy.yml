@@ -39,9 +39,10 @@ jobs:
       - name: Setup flyctl
         uses: superfly/flyctl-actions/setup-flyctl@master
 
-      - name: Deploy single-machine app to Fly.io
+      - name: Deploy single-machine app with 2GB asset volume
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
+          flyctl volumes list --json | grep -Eq '"name"\s*:\s*"ib_assets"' || flyctl volumes create ib_assets --region sin --size 2 --yes
           flyctl deploy --remote-only --ha=false
           flyctl scale count 1 --yes

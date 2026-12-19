@@ -192,6 +192,7 @@
     }
     .ghost-btn:hover { border-color: var(--border-strong); background: rgba(44, 34, 16, 0.85); }
 
+    #apk-drop-bar[hidden] { display: none; }
     #apk-drop-bar {
       padding: 7px 14px;
       border-radius: 6px;
@@ -1001,9 +1002,9 @@
         <button type="button" id="btn-title-prologue" class="ghost-btn">Replay Prologue</button>
         <button type="button" id="btn-title-mute" class="ghost-btn">Sound On</button>
       </div>
-      <label id="apk-drop-bar" for="apk-input">
+      <label id="apk-drop-bar" for="apk-input" hidden>
         <input type="file" id="apk-input" class="sr-only" accept=".apk">
-        <span id="apk-status">Detecting local infinity-blade-1-0-12.apk…</span>
+        <span id="apk-status">Loading game assets…</span>
       </label>
     </div>
   </section>

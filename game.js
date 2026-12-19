@@ -1319,7 +1319,7 @@ async function tryAutoLoadLocalApk() {
       return;
     }
   } catch {}
-  apkStatus.textContent = 'Drop or click here to select local infinity-blade-1-0-12.apk';
+  setError('Game assets not found on server (/data/infinity-blade-1-0-12.apk).');
 }
 
 // --- Phase & UI Synchronization ---
