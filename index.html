@@ -32,6 +32,7 @@
       margin: 0;
       width: 100%;
       height: 100%;
+      height: 100dvh;
       overflow: hidden;
       overscroll-behavior: none;
       background: var(--bg);
@@ -39,6 +40,7 @@
       font: 14px/1.4 var(--sans);
       user-select: none;
       -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
     }
 
     #viewport {
@@ -84,9 +86,10 @@
     #loading-banner {
       position: fixed;
       left: 50%;
-      top: 12px;
+      top: max(12px, env(safe-area-inset-top));
       transform: translateX(-50%);
       z-index: 60;
+      max-width: calc(100vw - 24px);
       padding: 5px 14px;
       border-radius: 999px;
       border: 1px solid var(--border-strong);
@@ -94,6 +97,7 @@
       color: var(--gold-bright);
       font: 600 11px/1.2 var(--mono);
       letter-spacing: 0.04em;
+      text-align: center;
       box-shadow: 0 6px 24px rgba(0, 0, 0, 0.72);
       pointer-events: none;
     }
@@ -454,6 +458,7 @@
       pointer-events: none;
       display: grid;
       grid-template-columns: minmax(170px, 1fr) auto minmax(170px, 1fr);
+      grid-template-areas: "hero tools boss";
       align-items: start;
       gap: 12px;
       padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left));
@@ -462,10 +467,12 @@
 
     /* Top-left: Hero Health Bar + Circular Super & Magic Gauges (real B_UI.xxx textures!) */
     .hero-hud {
+      grid-area: hero;
       display: flex;
       flex-direction: column;
       gap: 7px;
       max-width: 280px;
+      min-width: 0;
     }
     .bar-head {
       display: flex;
@@ -574,6 +581,7 @@
 
     /* Top-Center: Discreet Character / Pause Controls */
     .top-center-tools {
+      grid-area: tools;
       display: flex;
       align-items: center;
       gap: 6px;
@@ -595,6 +603,7 @@
 
     /* Top-Right: Boss Portrait (B_UI_Boss.xxx) + Ornate Boss HP Bar */
     .boss-hud {
+      grid-area: boss;
       display: flex;
       align-items: center;
       justify-content: flex-end;
@@ -602,6 +611,7 @@
       max-width: 310px;
       justify-self: end;
       width: 100%;
+      min-width: 0;
     }
     .boss-hud-bars {
       flex: 1 1 auto;
@@ -975,6 +985,140 @@
     }
     .drawer-foot a { color: var(--gold); text-decoration: none; font-weight: 600; }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); border: 0; }
+
+    /* ================= MOBILE / PORTRAIT & SHORT LANDSCAPE ADAPTATION ================= */
+    @media (pointer: coarse) {
+      .kb-only { display: none; }
+    }
+
+    @media (max-width: 720px) {
+      body.cinematic #lb-top,
+      body.cinematic #lb-bot { height: clamp(20px, 5dvh, 42px); }
+
+      #title-screen {
+        padding: max(36px, calc(env(safe-area-inset-top) + 28px)) 16px max(34px, calc(env(safe-area-inset-bottom) + 28px));
+      }
+      #title-logo-img { max-height: 112px; }
+      .ib-cta-btn { padding: 12px 16px; font-size: 13px; letter-spacing: 0.14em; }
+
+      #explore-hud {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+        padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left));
+      }
+      .explore-loc { padding: 6px 10px; }
+      #explore-stage-name { font-size: 14px; }
+      #explore-hud .top-center-tools { flex-wrap: wrap; justify-content: flex-start; }
+      #explore-tip {
+        bottom: max(14px, env(safe-area-inset-bottom));
+        max-width: calc(100vw - 24px);
+        text-align: center;
+        font-size: 10px;
+        padding: 6px 12px;
+      }
+
+      /* Compact 2-column combat HUD: Hero HP + Super/Magic on left; Boss HP + Tools stacked on right */
+      #combat-hud {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-areas:
+          "hero boss"
+          "hero tools";
+        gap: 6px 10px;
+        padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left));
+      }
+      .hero-hud, .boss-hud { max-width: none; }
+      .boss-hud { gap: 6px; }
+      #combat-hud .top-center-tools { justify-self: end; align-self: start; gap: 5px; }
+      .bar-head { gap: 4px; }
+      .bar-title { font-size: 10px; letter-spacing: 0.08em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .bar-num { font-size: 9.5px; white-space: nowrap; }
+      .ib-bar { height: 11px; }
+      .gauge-row { gap: 8px; }
+      .circle-gauge { width: 46px; height: 46px; }
+      #hud-boss-portrait { width: 38px; height: 38px; }
+      .icon-pill { padding: 5px 8px; font-size: 9px; letter-spacing: 0.07em; }
+
+      #callout {
+        top: 29%;
+        max-width: calc(100vw - 24px);
+        white-space: normal;
+        font-size: clamp(18px, 6vw, 28px);
+        letter-spacing: 0.12em;
+      }
+
+      #boss-intro-banner {
+        bottom: max(56px, calc(env(safe-area-inset-bottom) + 46px));
+        max-width: calc(100vw - 24px);
+        gap: 10px;
+        padding: 8px 14px 8px 10px;
+      }
+      #intro-boss-portrait { width: 46px; height: 46px; }
+      #intro-boss-title { font-size: 18px; }
+
+      #story-layer { padding: 0 12px max(54px, calc(env(safe-area-inset-bottom) + 46px)); }
+      #subtitle-box { padding: 10px 14px; }
+      #subtitle-text { font-size: 14px; }
+      #skip-story-btn { right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); }
+      .story-choice-btn { flex: 1 1 100%; padding: 11px 14px; font-size: 12px; }
+
+      /* Thumb-friendly bottom combat controls */
+      #controls {
+        bottom: max(12px, env(safe-area-inset-bottom));
+        padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+      }
+      .dodge-btn { width: clamp(74px, 23vw, 98px); height: 54px; border-radius: 28px; }
+      .dodge-btn .chevron { font-size: 19px; }
+      #btn-block { width: 72px; height: 72px; }
+      .shield-pips { width: 82px; }
+
+      /* Bottom-sheet Armory drawer so 3D Siris stays visible in top 40% of screen! */
+      #character-drawer {
+        top: auto;
+        left: max(8px, env(safe-area-inset-left));
+        right: max(8px, env(safe-area-inset-right));
+        bottom: max(8px, env(safe-area-inset-bottom));
+        width: auto;
+        height: min(58dvh, 520px);
+        padding: 10px;
+        gap: 7px;
+      }
+      .drawer-head h2 { font-size: 14px; }
+      .stats-strip { padding: 6px 8px; font-size: 10px; }
+      .cat-btn { padding: 6px 4px; font-size: 9.5px; }
+      .item-icon { width: 38px; height: 38px; }
+      .item-info strong { font-size: 12px; }
+      .item-action { padding: 6px 8px; font-size: 10px; }
+
+      #result-banner { padding: 16px 16px 14px; gap: 10px; }
+      .result-btns { grid-template-columns: 1fr; }
+    }
+
+    @media (max-height: 500px) {
+      body.cinematic #lb-top,
+      body.cinematic #lb-bot { height: clamp(14px, 4.5dvh, 26px); }
+      #title-screen { padding: max(18px, env(safe-area-inset-top)) 16px max(18px, env(safe-area-inset-bottom)); }
+      #title-logo-img { max-height: 84px; }
+      #combat-hud {
+        grid-template-columns: minmax(130px, 1fr) auto minmax(130px, 1fr);
+        grid-template-areas: "hero tools boss";
+        gap: 8px;
+      }
+      .circle-gauge { width: 42px; height: 42px; }
+      #hud-boss-portrait { width: 36px; height: 36px; }
+      #controls { bottom: max(8px, env(safe-area-inset-bottom)); }
+      .dodge-btn { width: 80px; height: 46px; }
+      #btn-block { width: 64px; height: 64px; }
+      .shield-pips { width: 72px; }
+      #character-drawer {
+        top: max(8px, env(safe-area-inset-top));
+        bottom: max(8px, env(safe-area-inset-bottom));
+        right: max(8px, env(safe-area-inset-right));
+        left: auto;
+        width: min(370px, 56vw);
+        height: auto;
+      }
+    }
   </style>
 </head>
 <body class="cinematic">
@@ -1092,20 +1236,20 @@
   <nav id="controls" hidden aria-label="Combat controls">
     <button type="button" id="btn-dodge-left" class="dodge-btn" aria-label="Dodge Left">
       <span class="chevron">❮</span>
-      <span class="key-hint">DODGE (A)</span>
+      <span class="key-hint">DODGE<span class="kb-only"> (A)</span></span>
     </button>
 
     <div class="shield-wrap">
       <button type="button" id="btn-block" aria-pressed="false" aria-label="Hold to Block">
         <img id="shield-btn-img" alt="" hidden>
-        <span class="shield-label">BLOCK</span>
+        <span class="shield-label" id="shield-label">BLOCK</span>
       </button>
       <div class="shield-pips"><div id="shield-fill"></div></div>
     </div>
 
     <button type="button" id="btn-dodge-right" class="dodge-btn" aria-label="Dodge Right">
       <span class="chevron">❯</span>
-      <span class="key-hint">DODGE (D)</span>
+      <span class="key-hint">DODGE<span class="kb-only"> (D)</span></span>
     </button>
   </nav>
 

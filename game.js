@@ -360,6 +360,7 @@ const controlsEl = $('controls');
 const btnDodgeLeft = $('btn-dodge-left');
 const btnBlock = $('btn-block');
 const shieldBtnImg = $('shield-btn-img');
+const shieldLabelEl = $('shield-label');
 const shieldFill = $('shield-fill');
 const btnDodgeRight = $('btn-dodge-right');
 
@@ -519,8 +520,9 @@ function ensureWasm() {
 
 function syncCanvasSize(notifyWasm) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  cssW = Math.max(1, canvas.clientWidth || window.innerWidth || 1);
-  cssH = Math.max(1, canvas.clientHeight || window.innerHeight || 1);
+  const vv = window.visualViewport;
+  cssW = Math.max(1, Math.round(canvas.clientWidth || vv?.width || window.innerWidth || 1));
+  cssH = Math.max(1, Math.round(canvas.clientHeight || vv?.height || window.innerHeight || 1));
   const w = Math.max(1, Math.round(cssW * dpr));
   const h = Math.max(1, Math.round(cssH * dpr));
 
@@ -1960,9 +1962,9 @@ function renderDrawerBody() {
   if (activeDrawerCat === 'stats') {
     const stats = [
       { key: 'hp', name: 'Health', cur: `${Math.round(campaign.max_hp)} HP (+25 / SP)`, pts: campaign.stat_hp },
-      { key: 'attack', name: 'Attack', cur: `${Math.round(campaign.attack)} ATK (+4 / SP)`, pts: campaign.stat_attack },
-      { key: 'shield', name: 'Shield', cur: `${Math.round(campaign.shield_max)} SHD (+15 / SP)`, pts: campaign.stat_shield },
-      { key: 'magic', name: 'Magic', cur: `${Math.round(campaign.magic)} MAG (+6 / SP)`, pts: campaign.stat_magic },
+      { key: 'attack', name: 'Attack', cur: `${Math.round(campaign.attack)} ATK (+2 / SP)`, pts: campaign.stat_attack },
+      { key: 'shield', name: 'Shield', cur: `${Math.round(campaign.shield_max)} Blocks (+1 / SP)`, pts: campaign.stat_shield },
+      { key: 'magic', name: 'Magic', cur: `${Math.round(campaign.magic)} MAG (+2 / SP)`, pts: campaign.stat_magic },
     ];
     for (const st of stats) {
       const row = document.createElement('div');
@@ -2295,24 +2297,24 @@ function drawCurvedSwipeCue(ctx, x, y, r, kind, pulse) {
       ctx.stroke();
     }
   } else {
-    // Curved directional parry arc + arrowhead indicating swipe direction
-    let a0 = -0.65, a1 = 0.65, rot = 0;
-    if (kind === 'left') rot = Math.PI;
-    else if (kind === 'right') rot = 0;
-    else rot = -Math.PI / 2; // overhead -> swipe up/across
+    // Bold directional swipe arrow pointing in the exact counter-parry direction (+X before rotation)
+    let rot = 0;
+    if (kind === 'parry_left') rot = Math.PI;
+    else if (kind === 'parry_up') rot = -Math.PI / 2;
+    else if (kind === 'parry_down') rot = Math.PI / 2;
     ctx.rotate(rot);
+    const len = r + 14;
+    const tip = len + 6;
     ctx.beginPath();
-    ctx.arc(0, 0, r + 13, a0, a1);
+    ctx.moveTo(-len * 0.72, 2);
+    ctx.quadraticCurveTo(0, -8, len, 0);
     ctx.stroke();
-    // Arrowhead at end of arc
-    const ax = Math.cos(a1) * (r + 13);
-    const ay = Math.sin(a1) * (r + 13);
-    const tx = -Math.sin(a1);
-    const ty = Math.cos(a1);
+    // Crisp arrowhead pointing strictly along +X (the swipe direction)
     ctx.beginPath();
-    ctx.moveTo(ax + tx * 8, ay + ty * 8);
-    ctx.lineTo(ax - tx * 5 + Math.cos(a1) * 6, ay - ty * 5 + Math.sin(a1) * 6);
-    ctx.lineTo(ax - tx * 5 - Math.cos(a1) * 6, ay - ty * 5 - Math.sin(a1) * 6);
+    ctx.moveTo(tip, 0);
+    ctx.lineTo(len - 9, -8);
+    ctx.lineTo(len - 5, 0);
+    ctx.lineTo(len - 9, 8);
     ctx.closePath();
     ctx.fill();
   }
@@ -2323,13 +2325,14 @@ function renderVfxOverlay(dt, nowSec, snap) {
   if (!vfxCtx) return;
   const ctx = vfxCtx;
   ctx.clearRect(0, 0, cssW, cssH);
+  const uiScale = Math.min(1, Math.max(0.74, Math.min(cssW, cssH) / 500));
 
   // 1. Interactive 3D Exploration Hotspots (Authentic Glowing Infinity Blade Rings!)
   if (appPhase === 'explore' && !drawerOpen && snap?.hotspots?.length) {
     for (const hs of snap.hotspots) {
       if (hs.vis < 0.5) continue;
-      const x = hs.u * cssW;
-      const y = hs.v * cssH;
+      const x = Math.max(36, Math.min(cssW - 36, hs.u * cssW));
+      const y = Math.max(90, Math.min(cssH - 76, hs.v * cssH));
       const pulse = 0.5 + 0.5 * Math.sin(nowSec * 4.5 + x * 0.01);
       const isEngage = hs.kind === 'engage';
       const isGold = hs.kind === 'gold';
@@ -2341,7 +2344,7 @@ function renderVfxOverlay(dt, nowSec, snap) {
           : isPotion
             ? [86, 232, 152]
             : [110, 210, 255];
-      const baseR = isEngage ? 38 : isGold || isPotion ? 24 : 32;
+      const baseR = (isEngage ? 38 : isGold || isPotion ? 24 : 32) * uiScale;
 
       // Soft radial aura
       const grad = ctx.createRadialGradient(x, y, 2, x, y, baseR * 1.65);
@@ -2400,23 +2403,25 @@ function renderVfxOverlay(dt, nowSec, snap) {
 
   // 2. Authentic Circular Parry Alert, Weapon Glint, Clash Ring & Stagger Target Circles in Duel!
   if (appPhase === 'duel' && !drawerOpen && snap && snap.outcome === 'Ongoing') {
-    const wx = (snap.weapon_uv?.[2] > 0.5 ? snap.weapon_uv[0] : 0.5) * cssW;
-    const wy = (snap.weapon_uv?.[2] > 0.5 ? snap.weapon_uv[1] : 0.44) * cssH;
-    const cx = (snap.chest_uv?.[2] > 0.5 ? snap.chest_uv[0] : 0.5) * cssW;
-    const cy = (snap.chest_uv?.[2] > 0.5 ? snap.chest_uv[1] : 0.48) * cssH;
+    const rawWx = (snap.weapon_uv?.[2] > 0.5 ? snap.weapon_uv[0] : 0.5) * cssW;
+    const rawWy = (snap.weapon_uv?.[2] > 0.5 ? snap.weapon_uv[1] : 0.44) * cssH;
+    const wx = Math.max(52, Math.min(cssW - 52, rawWx));
+    const wy = Math.max(115, Math.min(cssH - 132, rawWy));
+    const cx = Math.max(52, Math.min(cssW - 52, (snap.chest_uv?.[2] > 0.5 ? snap.chest_uv[0] : 0.5) * cssW));
+    const cy = Math.max(115, Math.min(cssH - 132, (snap.chest_uv?.[2] > 0.5 ? snap.chest_uv[1] : 0.48) * cssH));
 
     if (snap.boss_state === 'Telegraph' || snap.boss_state === 'Strike') {
       const isStrike = snap.boss_state === 'Strike';
       const isUnblock = snap.attack_kind === 'unblockable';
       const pulse = 0.72 + 0.28 * Math.sin(nowSec * 22);
-      const innerR = isUnblock ? 34 : 30;
+      const innerR = (isUnblock ? 34 : 30) * uiScale;
       // Contracting timing ring shrinks smoothly onto innerR right as Strike/Parry window opens!
       const prog = isStrike ? 1.0 : (snap.telegraph_t || 0);
-      const outerR = innerR + (1.0 - prog) * 66;
+      const outerR = innerR + (1.0 - prog) * 62 * uiScale;
       const col = isUnblock ? [255, 68, 82] : [255, 214, 108];
 
       // Weapon glint flare right on the swinging blade!
-      const glintR = isStrike ? 38 * pulse : 16 + prog * 18;
+      const glintR = (isStrike ? 38 * pulse : 16 + prog * 18) * uiScale;
       drawFourPointGlint(ctx, wx, wy, glintR, nowSec * 3.5, isUnblock ? 'rgba(255,140,148,0.92)' : 'rgba(255,248,210,0.95)');
 
       // Soft glow behind ring
@@ -2478,7 +2483,7 @@ function renderVfxOverlay(dt, nowSec, snap) {
       const my = cssH * 0.48;
       const meter = Math.max(0, Math.min(1, snap.clash_meter ?? 0.5));
       const pulse = 1 + 0.08 * Math.sin(nowSec * 28);
-      const r = 64 * pulse;
+      const r = 64 * uiScale * pulse;
 
       if (Math.random() < 0.65) {
         spawnSparks(mx + (Math.random() - 0.5) * 30, my + (Math.random() - 0.5) * 20, 3, '#ffe79c', 360);
@@ -2511,7 +2516,7 @@ function renderVfxOverlay(dt, nowSec, snap) {
       // Authentic Infinity Blade pulsing golden Break Target Circles + `!` pips on staggered Titan!
       const frac = Math.max(0, Math.min(1, snap.stagger_t || 0));
       const pulse = 0.78 + 0.22 * Math.sin(nowSec * 12);
-      const r = 46 * (0.92 + 0.1 * pulse);
+      const r = 46 * uiScale * (0.92 + 0.1 * pulse);
       ctx.strokeStyle = `rgba(255, 226, 132, ${0.42 + 0.4 * frac})`;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
@@ -2689,9 +2694,10 @@ function clearCallout() {
 
 function calloutTone(text) {
   const up = text.toUpperCase();
-  if (up.includes('SHIELD BREAK') || up.includes('DEFEAT')) return 'crimson';
+  if (up.includes('SHIELD BREAK') || up.includes('DEFEAT') || up.includes('WRONG ANGLE') || up.includes('DODGE ONLY')) return 'crimson';
   if (up.includes('MAGIC') || up.includes('HEAL') || up.includes('AEGIS')) return 'magic';
-  if (up.includes('BLOCK') || up.includes('DODGE') || up.includes('CLANG')) return 'steel';
+  if (up.includes('DODGE BREAK') || up.includes('BLOCK BREAK')) return 'gold';
+  if (up.includes('BLOCK') || up.includes('DODGE') || up.includes('CLANG') || up.includes('TOO EARLY')) return 'steel';
   return 'gold';
 }
 
@@ -2718,6 +2724,11 @@ function applySnapshot(snap, now) {
 
   shieldFill.style.width = `${clampPct(snap.shield, snap.shield_max)}%`;
   shieldFill.classList.toggle('broken', !!snap.shield_broken);
+  if (shieldLabelEl) {
+    shieldLabelEl.textContent = snap.shield_broken
+      ? 'BROKEN'
+      : `${Math.max(0, Math.ceil(snap.shield))} / ${Math.round(snap.shield_max)}`;
+  }
 
   const supPct = Math.min(100, snap.super_charge || 0);
   superFullImg.style.clipPath = `inset(${100 - supPct}% 0 0 0)`;
@@ -2882,8 +2893,8 @@ function tryTapExploreHotspot(x, y) {
   let bestDist = 56;
   for (const hs of lastSnap.hotspots) {
     if (hs.vis < 0.5) continue;
-    const hx = hs.u * cssW;
-    const hy = hs.v * cssH;
+    const hx = Math.max(36, Math.min(cssW - 36, hs.u * cssW));
+    const hy = Math.max(90, Math.min(cssH - 76, hs.v * cssH));
     const d = Math.hypot(x - hx, y - hy);
     if (d < bestDist) {
       bestDist = d;
@@ -3145,6 +3156,8 @@ apkDropBar.addEventListener('drop', (e) => {
 });
 
 window.addEventListener('resize', () => syncCanvasSize(true));
+window.addEventListener('orientationchange', () => setTimeout(() => syncCanvasSize(true), 120));
+window.visualViewport?.addEventListener('resize', () => syncCanvasSize(true));
 
 // --- Boot ---
 

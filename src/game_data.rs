@@ -120,6 +120,10 @@ pub struct BossDef {
     pub base_hp: f32,
     pub base_damage: f32,
     pub anim_speed: f32,
+    pub hp_pct: f32,
+    pub dmg_pct: f32,
+    pub spd_pct: f32,
+    pub shield_damage: f32,
     pub scale: f32,
     pub music_track: String,
 }
@@ -249,9 +253,13 @@ impl GameCatalog {
                     archetype: BossArchetype::SixFootSnS,
                     weapon_package: None,
                     shield_package: None,
-                    base_hp: 220.0,
-                    base_damage: 14.0,
-                    anim_speed: 0.9,
+                    base_hp: 180.0,
+                    base_damage: 10.0,
+                    anim_speed: 0.85,
+                    hp_pct: 0.0,
+                    dmg_pct: 0.0,
+                    spd_pct: 0.0,
+                    shield_damage: 1.0,
                     scale: 1.15,
                     music_track: "Boss1A.mp3".into(),
                 },
@@ -263,8 +271,12 @@ impl GameCatalog {
                     weapon_package: None,
                     shield_package: None,
                     base_hp: 360.0,
-                    base_damage: 22.0,
-                    anim_speed: 0.8,
+                    base_damage: 24.0,
+                    anim_speed: 0.82,
+                    hp_pct: 0.10,
+                    dmg_pct: -0.05,
+                    spd_pct: -0.025,
+                    shield_damage: 2.0,
                     scale: 1.0,
                     music_track: "Boss2A.mp3".into(),
                 },
@@ -275,9 +287,13 @@ impl GameCatalog {
                     archetype: BossArchetype::SixFootSnS,
                     weapon_package: None,
                     shield_package: None,
-                    base_hp: 520.0,
-                    base_damage: 28.0,
-                    anim_speed: 1.0,
+                    base_hp: 1400.0,
+                    base_damage: 75.0,
+                    anim_speed: 1.20,
+                    hp_pct: 0.0,
+                    dmg_pct: 0.0,
+                    spd_pct: 0.0,
+                    shield_damage: 5.0,
                     scale: 1.15,
                     music_track: "Boss4A.mp3".into(),
                 },
@@ -517,15 +533,34 @@ pub fn parse_game_catalog(
         };
 
         let (base_hp, base_dmg, scale, music) = match archetype {
-            BossArchetype::SixFootSnS => (240.0, 15.0, 1.15, "Boss1A.mp3"),
-            BossArchetype::TenFootSnS => (320.0, 20.0, 1.05, "Boss2A.mp3"),
-            BossArchetype::TenFootDual => (340.0, 22.0, 1.05, "Boss3A.mp3"),
-            BossArchetype::FifteenFoot2H => (420.0, 26.0, 1.0, "Boss2A.mp3"),
+            BossArchetype::SixFootSnS => (180.0, 10.0, 1.15, "Boss1A.mp3"),
+            BossArchetype::TenFootSnS => (240.0, 14.0, 1.05, "Boss2A.mp3"),
+            BossArchetype::TenFootDual => (260.0, 16.0, 1.05, "Boss3A.mp3"),
+            BossArchetype::FifteenFoot2H => (320.0, 20.0, 1.0, "Boss2A.mp3"),
         };
 
         let bonus_d = boss_dmg_bonus.get(&lower).copied().unwrap_or(0) as f32;
         let bonus_s = boss_spd_bonus.get(&lower).copied().unwrap_or(0) as f32;
         let is_god_king = lower.contains("darklord");
+
+        // Authentic APK BossDiffPct_* and PlayerShieldBaseDamage extracted from BOSS_*_SF.xxx
+        let (hp_pct, dmg_pct, spd_pct, shield_damage) = if is_god_king {
+            (0.0, 0.0, 0.0, 5.0)
+        } else if lower.contains("zero") {
+            (0.125, 0.125, 0.10, 5.0)
+        } else if lower.contains("mech") {
+            (0.20, 0.10, 0.10, 2.0)
+        } else if lower.contains("faun") {
+            (0.15, 0.10, 0.10, 2.0)
+        } else if lower.contains("ninja") {
+            (0.10, 0.10, 0.10, 2.0)
+        } else if lower.contains("blackknight") {
+            (0.0, 0.10, -0.05, 1.0)
+        } else if archetype == BossArchetype::FifteenFoot2H {
+            (0.10, -0.05, -0.025, 2.0)
+        } else {
+            (0.0, 0.0, 0.0, 1.0)
+        };
 
         // All 30 BOSS_*_SF.xxx SkeletalMeshes bake their signature weapons & shields directly onto b_MF_Weapon_R/L;
         // attaching external B_Wp_* packages duplicates a second sword/shield in the boss's hand.
@@ -536,9 +571,13 @@ pub fn parse_game_catalog(
             archetype,
             weapon_package: None,
             shield_package: None,
-            base_hp: if is_god_king { 520.0 } else { base_hp + bonus_d * 2.0 },
-            base_damage: if is_god_king { 28.0 } else { base_dmg + bonus_d * 0.25 },
-            anim_speed: (0.85 + bonus_s * 0.05).clamp(0.75, 1.15),
+            base_hp: if is_god_king { 1400.0 } else { base_hp + bonus_d * 2.0 },
+            base_damage: if is_god_king { 75.0 } else { base_dmg + bonus_d * 0.25 },
+            anim_speed: if is_god_king { 1.20 } else { (0.85 + bonus_s * 0.04).clamp(0.78, 1.15) },
+            hp_pct,
+            dmg_pct,
+            spd_pct,
+            shield_damage,
             scale,
             music_track: if is_god_king {
                 "Boss4A.mp3".into()

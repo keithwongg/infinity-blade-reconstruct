@@ -7,22 +7,19 @@ use crate::ue3::anim::{AnimNotifyKind, ParsedAnimSequence, ParsedAnimSet};
 const MAX_DT: f32 = 0.05;
 const MIN_SWIPE_PX: f32 = 24.0;
 
-const SHIELD_REGEN_PER_SEC: f32 = 12.0;
-const SHIELD_COST_MULT: f32 = 1.35;
-const SHIELD_BROKEN_SECS: f32 = 2.1;
-
 pub(crate) const DODGE_SECS: f32 = 0.56;
 const DODGE_COOLDOWN_SECS: f32 = 0.62;
+const SWIPE_RECOVERY_SECS: f32 = 0.30;
 
-const INITIAL_IDLE_SECS: f32 = 0.70;
-const IDLE_SECS: f32 = 0.55;
+const INITIAL_IDLE_SECS: f32 = 0.50;
+const IDLE_SECS: f32 = 0.32;
 const INTRO_SECS: f32 = 2.2;
 const CLASH_SECS: f32 = 2.6;
-const PARRY_STAGGER_SECS: f32 = 2.7;
-const CLASH_WIN_STAGGER_SECS: f32 = 3.2;
-const DODGE_BREAK_STAGGER_SECS: f32 = 2.5;
-const BLOCK_BREAK_STAGGER_SECS: f32 = 2.1;
-const SUPER_STAGGER_SECS: f32 = 2.8;
+const PARRY_STAGGER_SECS: f32 = 2.2;
+const CLASH_WIN_STAGGER_SECS: f32 = 2.8;
+const DODGE_BREAK_STAGGER_SECS: f32 = 2.0;
+const BLOCK_BREAK_STAGGER_SECS: f32 = 1.8;
+const SUPER_STAGGER_SECS: f32 = 2.4;
 
 const PARRY_HITSTOP_SECS: f32 = 0.09;
 const MEGA_HITSTOP_SECS: f32 = 0.06;
@@ -73,32 +70,33 @@ pub enum DodgeDir {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttackKind {
-    SwingLeftToRight,
+    /// UE3 `Attack_Small_Left*`: blade sweeps right→left across screen (`←`). Parry against it by swiping right (`→`).
     SwingRightToLeft,
+    /// UE3 `Attack_Small_Right*`: blade sweeps left→right across screen (`→`). Parry against it by swiping left (`←`).
+    SwingLeftToRight,
+    /// UE3 `Attack_Small_Center*`: overhead downward chop (`↓`). Parry against it by swiping up (`↑`).
     OverheadSlam,
+    /// UE3 `Attack_Small_Down*`: rising upward slash (`↑`). Parry against it by swiping down (`↓`).
+    RisingSlash,
+    /// UE3 `Attack_Big_*` / `Attack_Super`: unblockable heavy strike; must dodge.
     UnblockableHeavy,
 }
 
 impl AttackKind {
     pub fn parry_matches(self, dir: SwipeDir) -> bool {
         match self {
+            Self::SwingRightToLeft => {
+                matches!(dir, SwipeDir::Right | SwipeDir::UpRight | SwipeDir::DownRight)
+            }
             Self::SwingLeftToRight => {
                 matches!(dir, SwipeDir::Left | SwipeDir::UpLeft | SwipeDir::DownLeft)
             }
-            Self::SwingRightToLeft => {
-                matches!(
-                    dir,
-                    SwipeDir::Right | SwipeDir::UpRight | SwipeDir::DownRight
-                )
+            Self::OverheadSlam => {
+                matches!(dir, SwipeDir::Up | SwipeDir::UpLeft | SwipeDir::UpRight)
             }
-            Self::OverheadSlam => matches!(
-                dir,
-                SwipeDir::Up
-                    | SwipeDir::Left
-                    | SwipeDir::Right
-                    | SwipeDir::UpLeft
-                    | SwipeDir::UpRight
-            ),
+            Self::RisingSlash => {
+                matches!(dir, SwipeDir::Down | SwipeDir::DownLeft | SwipeDir::DownRight)
+            }
             Self::UnblockableHeavy => false,
         }
     }
@@ -109,18 +107,20 @@ impl AttackKind {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Self::SwingLeftToRight => "PARRY ←",
             Self::SwingRightToLeft => "PARRY →",
+            Self::SwingLeftToRight => "PARRY ←",
             Self::OverheadSlam => "PARRY ↑",
+            Self::RisingSlash => "PARRY ↓",
             Self::UnblockableHeavy => "DODGE!",
         }
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::SwingLeftToRight => "left",
-            Self::SwingRightToLeft => "right",
-            Self::OverheadSlam => "overhead",
+            Self::SwingRightToLeft => "parry_right",
+            Self::SwingLeftToRight => "parry_left",
+            Self::OverheadSlam => "parry_up",
+            Self::RisingSlash => "parry_down",
             Self::UnblockableHeavy => "unblockable",
         }
     }
@@ -178,37 +178,46 @@ impl BossAnimClips {
             attacks: vec![
                 AttackClip {
                     clip_name: "Attack_Small_Left".into(),
-                    kind: AttackKind::SwingLeftToRight,
-                    duration: 1.5,
-                    parry_start: 0.45,
-                    parry_end: 0.92,
-                    impact_time: 0.85,
+                    kind: AttackKind::SwingRightToLeft,
+                    duration: 1.7,
+                    parry_start: 0.35,
+                    parry_end: 0.69,
+                    impact_time: 0.69,
                     damage_mult: 1.0,
                 },
                 AttackClip {
                     clip_name: "Attack_Small_Right".into(),
-                    kind: AttackKind::SwingRightToLeft,
-                    duration: 1.5,
-                    parry_start: 0.45,
-                    parry_end: 0.92,
-                    impact_time: 0.85,
+                    kind: AttackKind::SwingLeftToRight,
+                    duration: 1.7,
+                    parry_start: 0.35,
+                    parry_end: 0.69,
+                    impact_time: 0.69,
                     damage_mult: 1.0,
                 },
                 AttackClip {
                     clip_name: "Attack_Small_Center".into(),
                     kind: AttackKind::OverheadSlam,
-                    duration: 1.55,
-                    parry_start: 0.48,
-                    parry_end: 0.96,
-                    impact_time: 0.88,
+                    duration: 1.7,
+                    parry_start: 0.38,
+                    parry_end: 0.72,
+                    impact_time: 0.72,
                     damage_mult: 1.1,
+                },
+                AttackClip {
+                    clip_name: "Attack_Small_Down".into(),
+                    kind: AttackKind::RisingSlash,
+                    duration: 1.7,
+                    parry_start: 0.34,
+                    parry_end: 0.68,
+                    impact_time: 0.68,
+                    damage_mult: 1.0,
                 },
                 AttackClip {
                     clip_name: "Attack_Big_Center".into(),
                     kind: AttackKind::UnblockableHeavy,
-                    duration: 2.1,
-                    parry_start: 0.65,
-                    parry_end: 1.15,
+                    duration: 2.7,
+                    parry_start: 0.74,
+                    parry_end: 1.08,
                     impact_time: 1.08,
                     damage_mult: 1.4,
                 },
@@ -270,11 +279,13 @@ fn classify_attack_sequence(seq: &ParsedAnimSequence) -> Option<AttackClip> {
     let kind = if is_big {
         AttackKind::UnblockableHeavy
     } else if lower.contains("left") {
-        AttackKind::SwingLeftToRight
-    } else if lower.contains("right") {
         AttackKind::SwingRightToLeft
-    } else if lower.contains("center") || lower.contains("down") {
+    } else if lower.contains("right") {
+        AttackKind::SwingLeftToRight
+    } else if lower.contains("center") {
         AttackKind::OverheadSlam
+    } else if lower.contains("down") {
+        AttackKind::RisingSlash
     } else {
         return None;
     };
@@ -282,12 +293,12 @@ fn classify_attack_sequence(seq: &ParsedAnimSequence) -> Option<AttackClip> {
     let duration = if seq.duration.is_finite() && seq.duration >= 0.4 {
         seq.duration.min(3.5)
     } else {
-        1.6
+        1.7
     };
 
     let mut parry_start: Option<f32> = None;
     let mut parry_end: Option<f32> = None;
-    let mut impact: Option<f32> = None;
+    let mut hit_reaction: Option<f32> = None;
 
     for n in &seq.notifies {
         if let AnimNotifyKind::Script(ref s) = n.kind {
@@ -295,24 +306,31 @@ fn classify_attack_sequence(seq: &ParsedAnimSequence) -> Option<AttackClip> {
                 parry_start = Some(n.time);
             } else if s.eq_ignore_ascii_case("ParryEnd") {
                 parry_end = Some(n.time);
-            } else if s.eq_ignore_ascii_case("AttackCommited") && impact.is_none() {
-                impact = Some(n.time);
+            } else if s.eq_ignore_ascii_case("EnemyStartHitReaction") && hit_reaction.is_none() {
+                hit_reaction = Some(n.time);
             }
         }
     }
 
-    // Clamp & sanitize notify timings so every attack has a fair, playable parry & dodge window.
-    let ps = parry_start
-        .filter(|t| t.is_finite() && *t > 0.08 && *t < duration * 0.78)
-        .unwrap_or(duration * 0.28);
+    // Non-heavy UE3 clips without ParryStart (e.g. kicks/shield bashes) are not parryable blade swings.
+    if !is_big && parry_start.is_none() && !seq.notifies.is_empty() {
+        return None;
+    }
+
+    // Authentic UE3 notifies mark ParryStart (~0.20s before hit) and EnemyStartHitReaction (exact impact).
+    // Open the playable parry window slightly ahead of ParryStart (~0.14s) and close it right on impact!
+    let raw_ps = parry_start
+        .filter(|t| t.is_finite() && *t > 0.12 && *t < duration * 0.80)
+        .unwrap_or(duration * 0.30);
+    let raw_imp = hit_reaction
+        .or(parry_end)
+        .filter(|t| t.is_finite() && *t > raw_ps + 0.08 && *t < duration * 0.92)
+        .unwrap_or((raw_ps + 0.22).min(duration * 0.88));
+    let ps = (raw_ps - 0.14).max(0.20).min(raw_imp - 0.22);
+    let imp = raw_imp.max(ps + 0.28).min(duration * 0.92);
     let pe = parry_end
-        .filter(|t| t.is_finite() && *t >= ps + 0.25 && *t < duration * 0.92)
-        .unwrap_or((ps + (duration * 0.30).max(0.38)).min(duration * 0.88))
-        .min(ps + 0.58);
-    let imp = impact
-        .filter(|t| t.is_finite() && *t >= ps + 0.20 && *t <= pe + 0.08)
-        .unwrap_or(ps + (pe - ps) * 0.82)
-        .min(ps + 0.52);
+        .filter(|t| t.is_finite() && *t >= ps + 0.20 && *t <= imp)
+        .unwrap_or(imp);
 
     Some(AttackClip {
         clip_name: seq.name.clone(),
@@ -331,13 +349,13 @@ fn curate_attack_rotation(all: &[AttackClip]) -> Vec<AttackClip> {
     };
     let mut out = Vec::new();
     for (k, skip) in [
-        (AttackKind::SwingLeftToRight, 0),
         (AttackKind::SwingRightToLeft, 0),
+        (AttackKind::SwingLeftToRight, 0),
         (AttackKind::OverheadSlam, 0),
         (AttackKind::UnblockableHeavy, 0),
-        (AttackKind::SwingRightToLeft, 1),
         (AttackKind::SwingLeftToRight, 1),
-        (AttackKind::OverheadSlam, 1),
+        (AttackKind::RisingSlash, 0),
+        (AttackKind::SwingRightToLeft, 1),
         (AttackKind::UnblockableHeavy, 1),
     ] {
         if let Some(c) = pick_kind(k, skip) {
@@ -489,6 +507,8 @@ pub struct CombatState {
     stagger_total: f32,
     parry_count: u32,
     strike_resolved: bool,
+    parry_locked: bool,
+    swipe_cooldown: f32,
     attack_seq: usize,
     combo_attacks_left: u8,
     last_combo_dir: Option<SwipeDir>,
@@ -524,7 +544,7 @@ impl CombatState {
             block_chain: 0,
             combo_count: 0,
             super_charge: 0.0,
-            magic_charge: 40.0,
+            magic_charge: 0.0,
             magic_flash: 0.0,
             magic_color: [0.4, 0.75, 1.0],
             slash_timer: 0.0,
@@ -552,6 +572,8 @@ impl CombatState {
             stagger_total: PARRY_STAGGER_SECS,
             parry_count: 0,
             strike_resolved: false,
+            parry_locked: false,
+            swipe_cooldown: 0.0,
             attack_seq: 0,
             combo_attacks_left: 0,
             last_combo_dir: None,
@@ -749,7 +771,9 @@ impl CombatState {
             self.set_hero_clip("Move_Stance", true, 0.0);
         }
 
-        self.magic_charge = (self.magic_charge + sim_dt * 4.5).min(100.0);
+        // Authentic APK MaxMagicTime=60s -> MinMagicTime=10s scaled by Magic stat (no mid-fight shield regen!)
+        let magic_cd = (60.0 - (self.player_stats.magic * 0.5).min(50.0)).max(10.0);
+        self.magic_charge = (self.magic_charge + (100.0 / magic_cd) * sim_dt).min(100.0);
 
         if self.dodge_timer > 0.0 {
             self.dodge_timer = (self.dodge_timer - sim_dt).max(0.0);
@@ -758,13 +782,10 @@ impl CombatState {
             }
         }
         self.dodge_cooldown = (self.dodge_cooldown - sim_dt).max(0.0);
+        self.swipe_cooldown = (self.swipe_cooldown - sim_dt).max(0.0);
 
-        if self.shield_broken_timer > 0.0 {
-            self.shield_broken_timer = (self.shield_broken_timer - sim_dt).max(0.0);
+        if self.shield <= 0.0 {
             self.blocking = false;
-        } else if !self.blocking && self.shield < self.player_stats.shield_max {
-            self.shield =
-                (self.shield + SHIELD_REGEN_PER_SEC * sim_dt).min(self.player_stats.shield_max);
         }
 
         self.advance_boss(sim_dt);
@@ -783,6 +804,19 @@ impl CombatState {
             return;
         }
 
+        // Cannot slash or fish for parries while mid-dodge, holding block, or still in swing recovery.
+        // Once the boss is Staggered (e.g. after a Dodge Break), allow immediate counter-slashes!
+        if self.boss_state == BossState::Staggered {
+            self.dodge_timer = 0.0;
+            self.dodge = None;
+            self.blocking = false;
+            self.swipe_cooldown = 0.0;
+        } else if self.dodge_timer > 0.0 || self.blocking || self.swipe_cooldown > 0.0 {
+            return;
+        } else {
+            self.swipe_cooldown = SWIPE_RECOVERY_SECS;
+        }
+
         self.slash_timer = SLASH_VISUAL_SECS;
         self.slash_dir = Some(dir);
         let slash_clip = match dir {
@@ -794,46 +828,57 @@ impl CombatState {
         self.set_hero_clip(slash_clip, false, 0.48);
         self.events.push(CombatEvent::Slash);
 
-        // Parry check during Strike window (from real AnimSequence ParryStart..Impact!)
-        if self.boss_state == BossState::Strike
-            && !self.strike_resolved
-            && self.current_attack.kind.parry_matches(dir)
-        {
-            self.strike_resolved = true;
-            self.parry_count = self.parry_count.saturating_add(1);
-            self.hitstop = self.hitstop.max(PARRY_HITSTOP_SECS);
-            self.parry_flash = 1.0;
-            self.camera_shake = self.camera_shake.max(0.48);
-            self.super_charge = (self.super_charge + 24.0).min(100.0);
-            self.magic_charge = (self.magic_charge + 14.0).min(100.0);
-            self.events.push(CombatEvent::PerfectParry);
-            let parry_hero = match self.current_attack.kind {
-                AttackKind::SwingLeftToRight => "Parry_Small_Left",
-                AttackKind::SwingRightToLeft => "Parry_Small_Right",
-                _ => "Parry_Small_Center",
-            };
-            self.set_hero_clip(parry_hero, false, 0.55);
+        // One committed directional parry attempt per incoming Strike window (must swipe AGAINST the blade).
+        if self.boss_state == BossState::Strike && !self.strike_resolved {
+            if !self.parry_locked && self.current_attack.kind.parry_matches(dir) {
+                self.strike_resolved = true;
+                self.parry_locked = true;
+                self.swipe_cooldown = 0.0;
+                self.parry_count = self.parry_count.saturating_add(1);
+                self.hitstop = self.hitstop.max(PARRY_HITSTOP_SECS);
+                self.parry_flash = 1.0;
+                self.camera_shake = self.camera_shake.max(0.48);
+                self.super_charge = (self.super_charge + 18.0).min(100.0);
+                self.magic_charge = (self.magic_charge + 5.0).min(100.0);
+                self.events.push(CombatEvent::PerfectParry);
+                let parry_hero = match self.current_attack.kind {
+                    AttackKind::SwingRightToLeft => "Parry_Small_Left",
+                    AttackKind::SwingLeftToRight => "Parry_Small_Right",
+                    _ => "Parry_Small_Center",
+                };
+                self.set_hero_clip(parry_hero, false, 0.55);
 
-            // Trigger authentic Infinity Blade Sword Clash on every 3rd parry!
-            if self.parry_count >= 3 && self.parry_count.is_multiple_of(3) {
-                self.boss_state = BossState::Clash;
-                self.state_timer = CLASH_SECS;
-                self.clash_meter = 0.45;
-                self.active_clip = self.clips.clash_win.clone();
-                self.clip_time = 0.0;
-                self.clip_looping = true;
-                self.set_hero_clip("SwordGrind_PlayerWinning", true, 0.0);
-                self.set_callout("SWORD CLASH! TAP FAST!", CLASH_SECS);
-                self.events.push(CombatEvent::SwordClash);
+                // Trigger authentic Infinity Blade Sword Clash on every 3rd parry!
+                if self.parry_count >= 3 && self.parry_count.is_multiple_of(3) {
+                    self.boss_state = BossState::Clash;
+                    self.state_timer = CLASH_SECS;
+                    self.clash_meter = 0.45;
+                    self.active_clip = self.clips.clash_win.clone();
+                    self.clip_time = 0.0;
+                    self.clip_looping = true;
+                    self.set_hero_clip("SwordGrind_PlayerWinning", true, 0.0);
+                    self.set_callout("SWORD CLASH! TAP FAST!", CLASH_SECS);
+                    self.events.push(CombatEvent::SwordClash);
+                    return;
+                }
+
+                let react_clip = match self.current_attack.kind {
+                    AttackKind::SwingRightToLeft => self.clips.parried_left.clone(),
+                    AttackKind::SwingLeftToRight => self.clips.parried_right.clone(),
+                    _ => self.clips.parried_center.clone(),
+                };
+                self.enter_staggered(PARRY_STAGGER_SECS, "PERFECT PARRY!", &react_clip);
                 return;
             }
 
-            let react_clip = match self.current_attack.kind {
-                AttackKind::SwingLeftToRight => self.clips.parried_left.clone(),
-                AttackKind::SwingRightToLeft => self.clips.parried_right.clone(),
-                _ => self.clips.parried_center.clone(),
-            };
-            self.enter_staggered(PARRY_STAGGER_SECS, "PERFECT PARRY!", &react_clip);
+            // Wrong angle or attempting to parry an unblockable burns the parry attempt for this strike.
+            self.parry_locked = true;
+            if !self.current_attack.kind.is_blockable() {
+                self.set_callout("DODGE ONLY!", 0.55);
+            } else {
+                self.set_callout("WRONG ANGLE!", 0.55);
+            }
+            self.events.push(CombatEvent::GuardClang);
             return;
         }
 
@@ -845,16 +890,18 @@ impl CombatState {
             self.last_combo_dir = Some(dir);
 
             let is_ultra = self.combo_count >= 5 && self.combo_count.is_multiple_of(5);
-            let is_mega = !is_ultra && self.combo_count.is_multiple_of(3);
+            let is_mega = !is_ultra && (self.combo_count == 4 || self.combo_count.is_multiple_of(3));
             let mult = if is_ultra {
-                2.4
+                3.0
+            } else if self.combo_count == 4 {
+                2.5
             } else if is_mega {
-                1.65
+                2.0
             } else {
                 1.0
             };
             let dmg = self.player_stats.attack * mult;
-            self.super_charge = (self.super_charge + 9.0).min(100.0);
+            self.super_charge = (self.super_charge + 6.0).min(100.0);
             self.boss_hurt_flash = 1.0;
 
             // Play real directional hit reaction animation on the boss!
@@ -890,7 +937,11 @@ impl CombatState {
             return;
         }
 
-        self.set_callout("CLANG!", 0.45);
+        if self.boss_state == BossState::Telegraph {
+            self.set_callout("TOO EARLY!", 0.45);
+        } else {
+            self.set_callout("CLANG!", 0.45);
+        }
         self.events.push(CombatEvent::GuardClang);
     }
 
@@ -1019,12 +1070,20 @@ impl CombatState {
     }
 
     fn combo_len(&self) -> u8 {
-        match self.boss_stats.archetype {
+        let base = match self.boss_stats.archetype {
             crate::game_data::BossArchetype::SixFootSnS => 2,
             crate::game_data::BossArchetype::TenFootSnS => 3,
             crate::game_data::BossArchetype::TenFootDual => 4,
             crate::game_data::BossArchetype::FifteenFoot2H => 2,
-        }
+        };
+        let bonus = if self.boss_stats.level >= 50 {
+            2
+        } else if self.boss_stats.level >= 15 {
+            1
+        } else {
+            0
+        };
+        (base + bonus).min(5)
     }
 
     fn advance_boss(&mut self, dt: f32) {
@@ -1126,8 +1185,8 @@ impl CombatState {
         if self.dodge_timer > 0.0 {
             self.block_chain = 0;
             self.dodge_chain = self.dodge_chain.saturating_add(1);
-            self.super_charge = (self.super_charge + 15.0).min(100.0);
-            self.magic_charge = (self.magic_charge + 8.0).min(100.0);
+            self.super_charge = (self.super_charge + 10.0).min(100.0);
+            self.magic_charge = (self.magic_charge + 3.0).min(100.0);
             self.events.push(CombatEvent::Dodged);
             if self.current_attack.kind == AttackKind::UnblockableHeavy
                 || self.dodge_chain >= self.combo_len()
@@ -1142,13 +1201,14 @@ impl CombatState {
 
         if self.blocking && self.shield_broken_timer <= 0.0 && self.current_attack.kind.is_blockable() {
             self.dodge_chain = 0;
-            let cost = self.boss_stats.damage * self.current_attack.damage_mult * SHIELD_COST_MULT;
+            // Authentic APK discrete shield points: no mid-fight regen; God King & Zero drain 5 per block!
+            let cost = self.boss_stats.shield_damage.max(1.0);
             self.shield = (self.shield - cost).max(0.0);
-            self.magic_charge = (self.magic_charge + 10.0).min(100.0);
+            self.magic_charge = (self.magic_charge + 3.0).min(100.0);
             if self.shield <= 0.0 {
                 self.shield = 0.0;
                 self.blocking = false;
-                self.shield_broken_timer = SHIELD_BROKEN_SECS;
+                self.shield_broken_timer = 9999.0;
                 self.block_chain = 0;
                 self.events.push(CombatEvent::ShieldBreak);
                 self.set_callout("SHIELD BREAK!", 0.9);
@@ -1232,6 +1292,7 @@ impl CombatState {
             .unwrap_or_else(|| BossAnimClips::fallback().attacks.remove(0));
         self.boss_state = BossState::Telegraph;
         self.strike_resolved = false;
+        self.parry_locked = false;
         self.active_clip = self.current_attack.clip_name.clone();
         self.clip_time = 0.0;
         self.clip_looping = false;
@@ -1242,6 +1303,8 @@ impl CombatState {
         self.state_timer = duration;
         self.stagger_total = duration.max(0.1);
         self.strike_resolved = true;
+        self.parry_locked = false;
+        self.swipe_cooldown = 0.0;
         self.combo_count = 0;
         self.last_combo_dir = None;
         self.dodge_chain = 0;
@@ -1291,8 +1354,9 @@ mod tests {
             id: "6ft_SnS_IronGuard".into(),
             name: "Iron Guard".into(),
             level: 2,
-            max_hp: 300.0,
+            max_hp: 500.0,
             damage: 18.0,
+            shield_damage: 1.0,
             anim_speed: 1.0,
             scale: 1.15,
             archetype: BossArchetype::SixFootSnS,
@@ -1331,9 +1395,20 @@ mod tests {
                     num_frames: 51,
                     tracks: vec![],
                     notifies: vec![
-                        AnimNotify { time: 0.35, duration: 0.0, kind: AnimNotifyKind::Script("ParryStart".into()) },
-                        AnimNotify { time: 0.85, duration: 0.0, kind: AnimNotifyKind::Script("AttackCommited".into()) },
-                        AnimNotify { time: 0.92, duration: 0.0, kind: AnimNotifyKind::Script("ParryEnd".into()) },
+                        AnimNotify { time: 0.14, duration: 0.0, kind: AnimNotifyKind::Script("AttackCommited".into()) },
+                        AnimNotify { time: 0.49, duration: 0.0, kind: AnimNotifyKind::Script("ParryStart".into()) },
+                        AnimNotify { time: 0.68, duration: 0.0, kind: AnimNotifyKind::Script("ParryEnd".into()) },
+                        AnimNotify { time: 0.69, duration: 0.0, kind: AnimNotifyKind::Script("EnemyStartHitReaction".into()) },
+                    ],
+                },
+                ParsedAnimSequence {
+                    name: "Attack_Small_Down_b".into(), // kick/bash without ParryStart -> must be skipped
+                    duration: 1.7,
+                    num_frames: 51,
+                    tracks: vec![],
+                    notifies: vec![
+                        AnimNotify { time: 0.14, duration: 0.0, kind: AnimNotifyKind::Script("AttackCommited".into()) },
+                        AnimNotify { time: 0.67, duration: 0.0, kind: AnimNotifyKind::Script("EnemyStartHitReaction".into()) },
                     ],
                 },
                 ParsedAnimSequence {
@@ -1348,9 +1423,10 @@ mod tests {
         let clips = BossAnimClips::from_anim_set(&aset);
         assert_eq!(clips.idle, "Move_Stance");
         let left = clips.attacks.iter().find(|a| a.clip_name == "Attack_Small_Left").unwrap();
-        assert_eq!(left.kind, AttackKind::SwingLeftToRight);
+        assert_eq!(left.kind, AttackKind::SwingRightToLeft);
         assert!((left.parry_start - 0.35).abs() < 1e-4);
-        assert!((left.impact_time - 0.85).abs() < 1e-4);
+        assert!((left.impact_time - 0.69).abs() < 1e-4);
+        assert!(clips.attacks.iter().all(|a| a.clip_name != "Attack_Small_Down_b"));
         let big = clips.attacks.iter().find(|a| a.clip_name == "Attack_Big_Center").unwrap();
         assert_eq!(big.kind, AttackKind::UnblockableHeavy);
         assert!(big.duration >= 1.0 && big.parry_end > big.parry_start);
@@ -1359,10 +1435,10 @@ mod tests {
     #[test]
     fn test_parry_combos_mega_ultra_super_and_magic() {
         let mut st = CombatState::new(test_player(SpellKind::Fireball), test_boss(), BossAnimClips::fallback());
-        assert!(advance_until(&mut st, 80, |s| s.boss_state == BossState::Strike && s.current_attack.kind == AttackKind::SwingLeftToRight));
+        assert!(advance_until(&mut st, 80, |s| s.boss_state == BossState::Strike && s.current_attack.kind == AttackKind::SwingRightToLeft));
         st.drain_events();
-        // Parry left swing with left swipe!
-        st.on_swipe(-80.0, 0.0);
+        // Attack_Small_Left swings right->left; counter against it by swiping RIGHT (+dx)!
+        st.on_swipe(80.0, 0.0);
         assert_eq!(st.boss_state, BossState::Staggered);
         assert!(st.drain_events().contains(&CombatEvent::PerfectParry));
         assert!(st.super_charge > 0.0);
@@ -1402,6 +1478,66 @@ mod tests {
     }
 
     #[test]
+    fn test_parry_direction_anti_spam_and_no_parry_while_dodging() {
+        // 1. Directional counter rules strictly match opposite of incoming blade
+        assert!(AttackKind::SwingRightToLeft.parry_matches(SwipeDir::Right));
+        assert!(!AttackKind::SwingRightToLeft.parry_matches(SwipeDir::Left));
+        assert!(AttackKind::SwingLeftToRight.parry_matches(SwipeDir::Left));
+        assert!(!AttackKind::SwingLeftToRight.parry_matches(SwipeDir::Right));
+        assert!(AttackKind::OverheadSlam.parry_matches(SwipeDir::Up));
+        assert!(!AttackKind::OverheadSlam.parry_matches(SwipeDir::Left));
+        assert!(!AttackKind::OverheadSlam.parry_matches(SwipeDir::Right));
+        assert!(AttackKind::RisingSlash.parry_matches(SwipeDir::Down));
+        assert!(!AttackKind::RisingSlash.parry_matches(SwipeDir::Up));
+
+        // 2. Dodging + spamming swipes MUST NOT trigger PerfectParry!
+        let mut st = CombatState::new(test_player(SpellKind::Heal), test_boss(), BossAnimClips::fallback());
+        assert!(advance_until(&mut st, 80, |s| s.boss_state == BossState::Strike && s.current_attack.kind == AttackKind::SwingRightToLeft));
+        st.drain_events();
+        st.on_dodge(DodgeDir::Left);
+        st.on_swipe(80.0, 0.0);
+        st.on_swipe(-80.0, 0.0);
+        assert_eq!(st.boss_state, BossState::Strike);
+        assert!(!st.drain_events().contains(&CombatEvent::PerfectParry));
+        // Strike resolves cleanly as a dodge, never a parry
+        assert!(advance_until(&mut st, 20, |s| s.boss_state != BossState::Strike));
+        let evs = st.drain_events();
+        assert!(evs.contains(&CombatEvent::Dodged));
+        assert!(!evs.contains(&CombatEvent::PerfectParry));
+
+        // 3. Swiping the wrong angle during Strike burns the parry attempt (spamming opposite direction fails!)
+        let mut st2 = CombatState::new(test_player(SpellKind::Heal), test_boss(), BossAnimClips::fallback());
+        assert!(advance_until(&mut st2, 80, |s| s.boss_state == BossState::Strike && s.current_attack.kind == AttackKind::SwingRightToLeft));
+        st2.drain_events();
+        st2.on_swipe(-80.0, 0.0); // Wrong direction (same as incoming blade!)
+        assert_eq!(st2.callout, "WRONG ANGLE!");
+        assert_eq!(st2.boss_state, BossState::Strike);
+        st2.on_swipe(80.0, 0.0); // Spam correct direction right after -> rejected!
+        assert_eq!(st2.boss_state, BossState::Strike);
+        assert!(!st2.drain_events().contains(&CombatEvent::PerfectParry));
+
+        // 4. Holding block prevents simultaneous parry swipe
+        let mut st3 = CombatState::new(test_player(SpellKind::Heal), test_boss(), BossAnimClips::fallback());
+        assert!(advance_until(&mut st3, 80, |s| s.boss_state == BossState::Strike && s.current_attack.kind == AttackKind::SwingRightToLeft));
+        st3.drain_events();
+        st3.set_block(true);
+        st3.on_swipe(80.0, 0.0);
+        assert_eq!(st3.boss_state, BossState::Strike);
+        assert!(!st3.drain_events().contains(&CombatEvent::PerfectParry));
+
+        // 5. After a Dodge Break enters Staggered, swiping works immediately even while dodge_timer > 0!
+        let mut st4 = CombatState::new(test_player(SpellKind::Heal), test_boss(), BossAnimClips::fallback());
+        assert!(advance_until(&mut st4, 300, |s| s.boss_state == BossState::Strike && s.current_attack.kind == AttackKind::UnblockableHeavy));
+        st4.on_dodge(DodgeDir::Left);
+        assert!(advance_until(&mut st4, 40, |s| s.boss_state == BossState::Staggered));
+        assert!(st4.dodge_timer > 0.0);
+        let hp0 = st4.boss_hp;
+        st4.on_swipe(80.0, 0.0);
+        assert!(st4.boss_hp < hp0);
+        assert_eq!(st4.dodge_timer, 0.0);
+    }
+
+    #[test]
     fn test_unblockable_dodge_break_and_shield_break() {
         let mut st = CombatState::new(test_player(SpellKind::ShieldRestore), test_boss(), BossAnimClips::fallback());
         // Wait for UnblockableHeavy
@@ -1410,11 +1546,14 @@ mod tests {
         assert!(advance_until(&mut st, 40, |s| s.boss_state == BossState::Staggered));
         assert_eq!(st.callout, "DODGE BREAK!");
 
-        // Shield break
+        // Shield break (discrete non-regenerating shield drained by boss.shield_damage)
         let mut b = CombatState::new(test_player(SpellKind::ShieldRestore), test_boss(), BossAnimClips::fallback());
-        b.shield = 5.0;
+        b.shield = 1.0;
         b.set_block(true);
         assert!(advance_until(&mut b, 100, |s| s.shield_broken_timer > 0.0));
+        assert_eq!(b.shield, 0.0);
+        // Shield does NOT regenerate passively mid-fight
+        for _ in 0..20 { b.step(0.05); }
         assert_eq!(b.shield, 0.0);
         // ShieldRestore magic immediately repairs broken shield!
         b.magic_charge = 100.0;
@@ -1443,8 +1582,8 @@ mod tests {
 
         // 3rd parry triggers authentic Sword Clash with SwordGrind hero animation (even when swiping!)
         st.parry_count = 2;
-        assert!(advance_until(&mut st, 80, |s| s.boss_state == BossState::Strike && s.current_attack.kind == AttackKind::SwingLeftToRight));
-        st.on_swipe(-80.0, 0.0);
+        assert!(advance_until(&mut st, 80, |s| s.boss_state == BossState::Strike && s.current_attack.kind == AttackKind::SwingRightToLeft));
+        st.on_swipe(80.0, 0.0);
         assert_eq!(st.boss_state, BossState::Clash);
         assert_eq!(st.hero_clip, "SwordGrind_PlayerWinning");
         st.on_swipe(80.0, 0.0);

@@ -826,7 +826,7 @@ fn verify_titan_faces_camera_and_skydome_loads() {
         },
         ib_web::campaign::BossCombatStats {
             id: "6ft_SnS_IronGuard".into(), name: "Dark Knight".into(), level: 1, max_hp: 300.0,
-            damage: 20.0, anim_speed: 1.0, scale: 1.15, archetype: ib_web::game_data::BossArchetype::SixFootSnS,
+            damage: 20.0, shield_damage: 1.0, anim_speed: 1.0, scale: 1.15, archetype: ib_web::game_data::BossArchetype::SixFootSnS,
             music_track: "Boss1A.mp3".into(),
         },
         ib_web::combat::BossAnimClips::from_anim_set(&ig_sets[0]),
@@ -1178,4 +1178,106 @@ fn verify_boss_weapon_attachment_no_double_swords() {
         })
         .count();
     assert_eq!(hero_baked_wp, 0, "Hero armor should not have baked weapon vertices");
+}
+
+#[test]
+#[ignore = "requires local APK (set IB_APK_PATH)"]
+fn verify_boss_attack_parry_directions_match_animations() {
+    let path = std::env::var("IB_APK_PATH").unwrap_or_else(|_| "infinity-blade-1-0-12.apk".into());
+    let mut file = File::open(&path).expect("open APK");
+    let len = file.metadata().expect("meta").len();
+    let tail_len = len.min(65_557);
+    let mut tail = vec![0u8; tail_len as usize];
+    read_at(&mut file, len - tail_len, &mut tail, "EOCD");
+    let eocd = zip::find_eocd(&tail).expect("EOCD");
+    let mut cd = vec![0u8; eocd.cd_size as usize];
+    read_at(&mut file, u64::from(eocd.cd_offset), &mut cd, "CD");
+    let entries = zip::parse_central_dir(&cd, eocd.entry_count).expect("CD");
+
+    let view = ib_web::math::Mat4::look_at_rh(
+        ib_web::math::Vec3::new(0.08, 1.06, 2.07),
+        ib_web::math::Vec3::new(-0.24, 1.25, -0.63),
+        ib_web::math::Vec3::new(0.0, 1.0, 0.0),
+    );
+    let proj = ib_web::math::Mat4::perspective_rh(52.0_f32.to_radians(), 16.0 / 9.0, 0.1, 200.0);
+    let vp = proj.mul(view);
+
+    for pkg_name in [
+        "BOSS_6ft_SnS_IronGuard_SF.xxx",
+        "BOSS_6ft_SnS_DarkLord_SF.xxx",
+        "BOSS_10ft_SnS_BlackKnight_SF.xxx",
+        "BOSS_10ft_2Sword_Ninja_SF.xxx",
+        "BOSS_15ft_2H_Warden_SF.xxx",
+    ] {
+        let ent = entries
+            .iter()
+            .find(|e| e.name.to_ascii_lowercase().ends_with(&format!("/{}", pkg_name.to_ascii_lowercase())))
+            .unwrap();
+        let bytes = read_apk_entry(&mut file, len, ent);
+        let pkg = ib_web::ue3::parse_package(&bytes).unwrap();
+        let sk_idx = pkg.exports.iter().position(|e| pkg.class_name(e.class_index).ok() == Some("SkeletalMesh")).unwrap();
+        let sk = ib_web::ue3::skeletal_mesh::parse_skeletal_mesh(&pkg, &bytes, sk_idx).unwrap();
+        let aset = ib_web::ue3::anim::parse_anim_sets(&pkg, &bytes).unwrap().into_iter().next().unwrap();
+        let part = ib_web::scene::SkinnedPart::new(sk, 0, vec![]);
+        let model = ib_web::scene::boss_world_model(Some(&part), 1.0);
+        let curated = ib_web::combat::BossAnimClips::from_anim_set(&aset);
+        assert!(curated.attacks.len() >= 4, "{pkg_name}: expected >=4 curated attacks");
+
+        let mut globals = Vec::new();
+        for atk in &curated.attacks {
+            assert!(
+                atk.impact_time > atk.parry_start + 0.20 && atk.impact_time < atk.duration,
+                "{pkg_name}/{}: bad parry window {:.2}..{:.2} (dur={:.2})",
+                atk.clip_name, atk.parry_start, atk.impact_time, atk.duration
+            );
+            let seq = aset.find_sequence(&atk.clip_name).unwrap();
+            let raw_ps = seq.notifies.iter().find_map(|n| match &n.kind {
+                ib_web::ue3::anim::AnimNotifyKind::Script(s) if s.eq_ignore_ascii_case("ParryStart") => Some(n.time),
+                _ => None,
+            }).unwrap_or(atk.parry_start);
+            ib_web::ue3::anim::evaluate_pose(&part.mesh.bones, &aset, seq, raw_ps, false, &mut globals);
+            let p0_r = ib_web::scene::bone_world_pos_gl(&part, &globals, model, "weapon_r")
+                .map(|w| ib_web::scene::project_world_to_screen(vp, w))
+                .unwrap();
+            let p0_l = ib_web::scene::bone_world_pos_gl(&part, &globals, model, "weapon_l")
+                .map(|w| ib_web::scene::project_world_to_screen(vp, w))
+                .unwrap();
+            ib_web::ue3::anim::evaluate_pose(&part.mesh.bones, &aset, seq, atk.impact_time, false, &mut globals);
+            let p1_r = ib_web::scene::bone_world_pos_gl(&part, &globals, model, "weapon_r")
+                .map(|w| ib_web::scene::project_world_to_screen(vp, w))
+                .unwrap();
+            let p1_l = ib_web::scene::bone_world_pos_gl(&part, &globals, model, "weapon_l")
+                .map(|w| ib_web::scene::project_world_to_screen(vp, w))
+                .unwrap();
+            // Dual-wield bosses attack with either hand; SnS/2H bosses swing weapon_r
+            let dr = (p1_r[0] - p0_r[0], p1_r[1] - p0_r[1]);
+            let dl = (p1_l[0] - p0_l[0], p1_l[1] - p0_l[1]);
+            let is_dual = pkg_name.contains("2Sword");
+            let (du, dv) = if is_dual && dl.0 * dl.0 + dl.1 * dl.1 > dr.0 * dr.0 + dr.1 * dr.1 {
+                dl
+            } else {
+                dr
+            };
+            println!(
+                "  {pkg_name} {:20} {:?} win={:.2}..{:.2} motion=({:+.2},{:+.2}) -> {}",
+                atk.clip_name, atk.kind, atk.parry_start, atk.impact_time, du, dv, atk.kind.hint()
+            );
+            // Verify counter-swipe opposes the primary weapon motion on first clip of each directional kind!
+            match atk.kind {
+                ib_web::combat::AttackKind::SwingRightToLeft if atk.clip_name == "Attack_Small_Left" => {
+                    assert!(du < -0.05, "{pkg_name}/{}: expected right->left motion (du<0), got {du:+.3}", atk.clip_name);
+                }
+                ib_web::combat::AttackKind::SwingLeftToRight if atk.clip_name == "Attack_Small_Right" => {
+                    assert!(du > 0.04, "{pkg_name}/{}: expected left->right motion (du>0), got {du:+.3}", atk.clip_name);
+                }
+                ib_web::combat::AttackKind::OverheadSlam => {
+                    assert!(dv > 0.15, "{pkg_name}/{}: expected downward motion (dv>0), got {dv:+.3}", atk.clip_name);
+                }
+                ib_web::combat::AttackKind::RisingSlash => {
+                    assert!(dv < -0.05, "{pkg_name}/{}: expected upward motion (dv<0), got {dv:+.3}", atk.clip_name);
+                }
+                _ => {}
+            }
+        }
+    }
 }

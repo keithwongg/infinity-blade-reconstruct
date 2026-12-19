@@ -561,24 +561,31 @@ pub struct DuelRenderInputs<'a> {
     pub hero_shield: Option<&'a SkinnedPart>,
 }
 
+/// Smooth 0..1 portrait adaptation factor (0 on desktop/landscape >= 1.15, ~1 on tall phone viewports).
+fn portrait_factor(aspect: f32) -> f32 {
+    ((1.15 - aspect.max(0.35)) / 0.70).clamp(0.0, 1.0)
+}
+
 /// Computes the Titan's Z position scaled cleanly by boss height so 6ft, 10ft, and 15ft Titans all tower heroically.
 pub fn boss_duel_z(boss_body: Option<&SkinnedPart>, scale: f32) -> f32 {
     let boss_h = boss_body.map(|b| b.height_m).unwrap_or(1.8) * scale;
     (-0.62 - (boss_h - 1.75).max(0.0) * 0.65).clamp(-2.80, -0.62)
 }
 
-fn duel_cam_z(boss_h: f32) -> f32 {
-    (2.06 + (boss_h - 1.75).max(0.0) * 0.34).clamp(2.06, 3.15)
+fn duel_cam_z(boss_h: f32, aspect: f32) -> f32 {
+    let base = (2.06 + (boss_h - 1.75).max(0.0) * 0.34).clamp(2.06, 3.15);
+    base + portrait_factor(aspect) * 0.78
 }
 
 fn duel_hero_xz(boss_h: f32, boss_z: f32, aspect: f32, dodge_x: f32, clash: bool) -> (f32, f32) {
-    let cam_z = duel_cam_z(boss_h);
+    let p = portrait_factor(aspect);
+    let cam_z = duel_cam_z(boss_h, aspect);
     let aspect_scale = (aspect / (16.0 / 9.0)).clamp(0.45, 1.0);
     let hx = 0.44 * aspect_scale + dodge_x * 0.60;
     let hz = if clash {
         (boss_z + 0.95).min(cam_z - 1.15)
     } else {
-        cam_z - 1.28
+        cam_z - 1.28 - p * 0.14
     };
     (hx, hz)
 }
@@ -601,8 +608,9 @@ pub fn hero_duel_model_for(
     dodge_x: f32,
     clash: bool,
 ) -> Mat4 {
+    let p = portrait_factor(aspect);
     let scale = 1.06;
-    let min_y = hero_armor.map(|h| -h.min_y_m * scale).unwrap_or(0.0);
+    let min_y = hero_armor.map(|h| -h.min_y_m * scale).unwrap_or(0.0) - p * 0.14;
     let boss_h = boss_body.map(|b| b.height_m).unwrap_or(1.8) * boss_scale;
     let boss_z = boss_duel_z(boss_body, boss_scale);
     let (hx, hz) = duel_hero_xz(boss_h, boss_z, aspect, dodge_x, clash);
@@ -620,13 +628,16 @@ pub fn compute_camera_pose(inputs: &DuelRenderInputs<'_>) -> CameraPose {
     let state = inputs.state;
     let t = state.elapsed;
     let pt = inputs.phase_time;
+    let p = portrait_factor(inputs.aspect);
+    let fov_boost = p * 16.0;
     let boss_h = inputs.boss_body.map(|b| b.height_m).unwrap_or(1.8) * state.boss_stats.scale;
     let boss_z = boss_duel_z(inputs.boss_body, state.boss_stats.scale);
-    // Authentic low-angle heroic over-the-shoulder duel framing:
-    // Camera sits slightly back-left of Siris looking slightly UP toward Titan's torso/helm against the sunlit sky!
-    let cam_z = duel_cam_z(boss_h);
+    // Authentic low-angle heroic over-the-shoulder duel framing (auto-widens FOV & centers Titan on portrait phones!):
+    let cam_z = duel_cam_z(boss_h, inputs.aspect);
+    let cam_x = 0.08 * (1.0 - 0.55 * p);
     let cam_y = (1.06 + (boss_h - 1.75).max(0.0) * 0.12).clamp(1.06, 1.44);
-    let target_y = (boss_h * 0.58).clamp(1.12, 2.75);
+    let target_x = -0.10 - 0.10 * p;
+    let target_y = (boss_h * 0.58 - p * 0.10).clamp(1.04, 2.75);
 
     let apply_look = |eye: Vec3, base_target: Vec3, yaw: f32, pitch: f32| -> Vec3 {
         let dir = base_target.sub(eye);
@@ -647,53 +658,53 @@ pub fn compute_camera_pose(inputs: &DuelRenderInputs<'_>) -> CameraPose {
             let orbit = (pt * 0.16).sin() * 0.65;
             let eye = Vec3::new(orbit.sin() * 7.5, 3.0 + (pt * 0.25).sin() * 0.45, 7.6 + orbit.cos() * 2.2);
             let target = Vec3::new(-0.15, 1.85, -1.2);
-            CameraPose { eye, target, fov_deg: 50.0 }
+            CameraPose { eye, target, fov_deg: 50.0 + fov_boost * 0.85 }
         }
         CameraMode::Prologue => {
             let u = smoothstep((pt / 18.0).clamp(0.0, 1.0));
             let eye = Vec3::new(
                 (1.0 - u) * 3.4 + (pt * 0.22).sin() * 0.4,
                 2.1 - u * 0.85,
-                9.0 - u * 5.0,
+                9.0 - u * 5.0 + p * 0.9,
             );
             let target = Vec3::new(-0.15, 1.65 - u * 0.12, boss_z);
-            CameraPose { eye, target, fov_deg: 48.0 }
+            CameraPose { eye, target, fov_deg: 48.0 + fov_boost * 0.85 }
         }
         CameraMode::Explore => {
             let p0_eye = Vec3::new(1.4, 1.95, 9.2);
             let p0_tgt = Vec3::new(-0.24, 1.65, boss_z);
-            let p1_eye = Vec3::new(0.35, 1.50, 4.8);
+            let p1_eye = Vec3::new(0.35, 1.50, 4.8 + p * 0.6);
             let p1_tgt = Vec3::new(-0.22, target_y, boss_z);
             let (base_eye, base_tgt) = if inputs.explore_step == 0 {
                 let u = smoothstep(inputs.explore_pan_t);
                 (p0_eye.lerp(p1_eye, u), p0_tgt.lerp(p1_tgt, u))
             } else {
                 let u = smoothstep(inputs.explore_pan_t);
-                let duel_eye = Vec3::new(0.08, cam_y, cam_z);
-                let duel_tgt = Vec3::new(-0.10, target_y, boss_z);
+                let duel_eye = Vec3::new(cam_x, cam_y, cam_z);
+                let duel_tgt = Vec3::new(target_x, target_y, boss_z);
                 (p1_eye.lerp(duel_eye, u), p1_tgt.lerp(duel_tgt, u))
             };
             let breath = (t * 1.1).sin() * 0.04;
             let eye = Vec3::new(base_eye.x(), base_eye.y() + breath, base_eye.z());
             let target = apply_look(eye, base_tgt, inputs.look_yaw, inputs.look_pitch);
-            CameraPose { eye, target, fov_deg: 52.0 }
+            CameraPose { eye, target, fov_deg: 52.0 + fov_boost * 0.85 }
         }
         CameraMode::BossIntro => {
             let u = smoothstep((pt / 2.2).clamp(0.0, 1.0));
-            let start_eye = Vec3::new(0.28, cam_y + 0.36, cam_z + 1.85);
-            let end_eye = Vec3::new(0.08, cam_y, cam_z);
+            let start_eye = Vec3::new(0.28 * (1.0 - 0.5 * p), cam_y + 0.36, cam_z + 1.85);
+            let end_eye = Vec3::new(cam_x, cam_y, cam_z);
             let eye = start_eye.lerp(end_eye, u);
             let start_tgt = Vec3::new(-0.22, target_y + 0.15, boss_z);
-            let end_tgt = Vec3::new(-0.10, target_y, boss_z);
+            let end_tgt = Vec3::new(target_x, target_y, boss_z);
             let target = start_tgt.lerp(end_tgt, u);
-            CameraPose { eye, target, fov_deg: 50.0 - u * 2.0 }
+            CameraPose { eye, target, fov_deg: 50.0 - u * 2.0 + fov_boost }
         }
         CameraMode::VictoryPan => {
             let a = (pt * 0.36).min(0.85);
             let rad = cam_z + 1.15;
             let eye = Vec3::new(0.15 + a.sin() * rad, cam_y + 0.55, a.cos() * rad);
             let target = Vec3::new(-0.12, target_y * 0.92, boss_z + 0.35);
-            CameraPose { eye, target, fov_deg: 50.0 }
+            CameraPose { eye, target, fov_deg: 50.0 + fov_boost * 0.85 }
         }
         CameraMode::Duel | CameraMode::Armory => {
             let dodge_x = match state.dodge {
@@ -715,12 +726,12 @@ pub fn compute_camera_pose(inputs: &DuelRenderInputs<'_>) -> CameraPose {
             let shake_y = (t * 77.0).cos() * shake * 0.7;
             let breath = (t * 1.4).sin() * 0.02;
             let eye = Vec3::new(
-                0.08 + dodge_x * 0.48 + shake_x,
+                cam_x + dodge_x * 0.48 + shake_x,
                 cam_y + shake_y + breath,
                 (cam_z + clash_zoom).max(1.55),
             );
-            let target = Vec3::new(-0.10 + dodge_x * 0.20, target_y, boss_z);
-            CameraPose { eye, target, fov_deg: 48.0 }
+            let target = Vec3::new(target_x + dodge_x * 0.20, target_y, boss_z);
+            CameraPose { eye, target, fov_deg: 48.0 + fov_boost }
         }
     }
 }
@@ -1066,10 +1077,12 @@ pub fn build_armory_frame(
         .map(|p| -p.min_y_m)
         .unwrap_or(0.0);
 
-    let cam_pos = Vec3::new(0.65, hero_h * 0.62, 2.85);
-    let cam_target = Vec3::new(0.42, hero_h * 0.52, 0.0);
+    // On desktop, offset Siris left to clear the right-hand drawer; on portrait mobile, center Siris in the top 42% above the bottom sheet!
+    let p = portrait_factor(aspect);
+    let cam_pos = Vec3::new(0.65 * (1.0 - p), hero_h * (0.62 - 0.04 * p), 2.85 + p * 0.95);
+    let cam_target = Vec3::new(0.42 * (1.0 - p), hero_h * (0.52 - 0.34 * p), 0.0);
     let view = Mat4::look_at_rh(cam_pos, cam_target, Vec3::new(0.0, 1.0, 0.0));
-    let proj = Mat4::perspective_rh(46.0_f32.to_radians(), aspect, 0.10, 4000.0);
+    let proj = Mat4::perspective_rh((46.0 + p * 14.0).to_radians(), aspect, 0.10, 4000.0);
 
     let is_outdoor = arena.map(|a| a.is_outdoor).unwrap_or(true);
     let mut draws = Vec::with_capacity(64);
@@ -1209,6 +1222,7 @@ mod tests {
                 level: 10,
                 max_hp: 500.0,
                 damage: 28.0,
+                shield_damage: 5.0,
                 anim_speed: 1.0,
                 scale: 1.15,
                 archetype: BossArchetype::SixFootSnS,
@@ -1217,43 +1231,45 @@ mod tests {
             BossAnimClips::fallback(),
         );
 
-        for mode in [
-            CameraMode::TitlePan,
-            CameraMode::Prologue,
-            CameraMode::Explore,
-            CameraMode::BossIntro,
-            CameraMode::Duel,
-            CameraMode::VictoryPan,
-        ] {
-            let frame = build_duel_frame(&DuelRenderInputs {
-                state: &st,
-                mode,
-                phase_time: 1.2,
-                explore_step: 1,
-                explore_pan_t: 0.4,
-                look_yaw: 0.15,
-                look_pitch: -0.05,
-                aspect: 16.0 / 9.0,
-                arena: None,
-                boss_body: None,
-                boss_weapon: None,
-                boss_shield: None,
-                hero_armor: None,
-                hero_helmet: None,
-                hero_sword: None,
-                hero_shield: None,
-            });
-            assert!(!frame.draws.is_empty());
-            assert!(frame.view_proj.0.iter().flatten().all(|v| v.is_finite()));
-            // Boss center in front of camera projects cleanly onto visible screen area
-            let proj = project_world_to_screen(frame.view_proj, [-0.18, 1.1, -0.95]);
-            assert_eq!(proj[2], 1.0, "mode {mode:?} should see boss");
-            assert!(proj[0] > 0.1 && proj[0] < 0.9);
-            assert!(proj[1] > 0.1 && proj[1] < 0.9);
-        }
+        for aspect in [16.0 / 9.0, 390.0 / 844.0] {
+            for mode in [
+                CameraMode::TitlePan,
+                CameraMode::Prologue,
+                CameraMode::Explore,
+                CameraMode::BossIntro,
+                CameraMode::Duel,
+                CameraMode::VictoryPan,
+            ] {
+                let frame = build_duel_frame(&DuelRenderInputs {
+                    state: &st,
+                    mode,
+                    phase_time: 1.2,
+                    explore_step: 1,
+                    explore_pan_t: 0.4,
+                    look_yaw: 0.15,
+                    look_pitch: -0.05,
+                    aspect,
+                    arena: None,
+                    boss_body: None,
+                    boss_weapon: None,
+                    boss_shield: None,
+                    hero_armor: None,
+                    hero_helmet: None,
+                    hero_sword: None,
+                    hero_shield: None,
+                });
+                assert!(!frame.draws.is_empty());
+                assert!(frame.view_proj.0.iter().flatten().all(|v| v.is_finite()));
+                // Boss center in front of camera projects cleanly onto visible screen area on BOTH desktop and portrait mobile!
+                let proj = project_world_to_screen(frame.view_proj, [-0.18, 1.1, -0.95]);
+                assert_eq!(proj[2], 1.0, "mode {mode:?} aspect {aspect:.2} should see boss");
+                assert!(proj[0] > 0.1 && proj[0] < 0.9, "mode {mode:?} aspect {aspect:.2} u={}", proj[0]);
+                assert!(proj[1] > 0.1 && proj[1] < 0.9, "mode {mode:?} aspect {aspect:.2} v={}", proj[1]);
+            }
 
-        let armory = build_armory_frame(16.0 / 9.0, 0.5, None, &[]);
-        assert!(!armory.draws.is_empty());
+            let armory = build_armory_frame(aspect, 0.5, None, &[]);
+            assert!(!armory.draws.is_empty());
+        }
         assert!(MAX_DRAWS >= 1024);
     }
 }
