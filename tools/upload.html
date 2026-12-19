@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Infinity Blade — Asset Manager</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #07090f;
+      --card: #111520;
+      --border: rgba(212, 174, 102, 0.35);
+      --gold: #e7c57c;
+      --text: #f3efe4;
+      --muted: #9b9588;
+      --ok: #46c982;
+      --err: #ff6b76;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: radial-gradient(circle at 50% 0%, #171d2c, var(--bg) 68%);
+      color: var(--text);
+      font: 14px/1.5 system-ui, -apple-system, sans-serif;
+    }
+    main {
+      width: min(560px, 100%);
+      padding: 24px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7);
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    h1 {
+      margin: 0;
+      font: 700 20px/1.2 Georgia, serif;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+    h2 {
+      margin: 0 0 8px;
+      font: 700 13px/1.2 Georgia, serif;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+    section {
+      padding: 14px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(6, 8, 14, 0.55);
+    }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    input[type="password"], input[type="url"], input[type="file"] {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #0a0d15;
+      color: var(--text);
+      font: inherit;
+    }
+    .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    button {
+      padding: 9px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: linear-gradient(180deg, #9a7028, #5c4012);
+      color: #fff8e6;
+      font: 600 12px/1.2 Georgia, serif;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+    button.secondary { background: #191f2e; color: var(--text); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .bar {
+      margin-top: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: #1c2233;
+      overflow: hidden;
+    }
+    .bar > div {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #c79338, #ffe49c);
+      transition: width 120ms linear;
+    }
+    .status { font: 500 12px/1.4 ui-monospace, SFMono-Regular, monospace; color: var(--muted); margin-top: 8px; }
+    .status.ok { color: var(--ok); }
+    .status.err { color: var(--err); }
+    a { color: var(--gold); text-decoration: none; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <main>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+      <h1>APK Asset Manager</h1>
+      <a href="/">Play Game →</a>
+    </div>
+
+    <section>
+      <label for="secret">Upload Secret (<code>UPLOAD_SECRET</code> Fly secret)</label>
+      <input id="secret" type="password" placeholder="Enter your UPLOAD_SECRET" autocomplete="current-password">
+      <div class="row">
+        <button type="button" id="btn-check" class="secondary">Check Server Status</button>
+        <button type="button" id="btn-reset" class="secondary">Clear Partial Upload</button>
+      </div>
+      <div id="server-status" class="status">Enter secret and click Check Server Status.</div>
+    </section>
+
+    <section>
+      <h2>Option 1 — Resumable Chunked Upload (Best for Slow / Unstable Wi-Fi)</h2>
+      <label for="file-input">Select local <code>infinity-blade-1-0-12.apk</code> (uploads in 4 MB chunks with auto-retry &amp; resume)</label>
+      <input id="file-input" type="file" accept=".apk">
+      <div class="row">
+        <button type="button" id="btn-upload">Start / Resume Upload</button>
+        <button type="button" id="btn-pause" class="secondary" disabled>Pause</button>
+      </div>
+      <div class="bar"><div id="upload-fill"></div></div>
+      <div id="upload-status" class="status">Idle.</div>
+    </section>
+
+    <section>
+      <h2>Option 2 — Server-Side Fetch from Direct URL (0 MB Home Upload)</h2>
+      <label for="url-input">Paste a direct APK download URL (e.g., copied from Chrome Downloads after clicking download)</label>
+      <input id="url-input" type="url" placeholder="https://...">
+      <div class="row">
+        <button type="button" id="btn-fetch">Download Directly on Fly.io Server</button>
+      </div>
+      <div class="bar"><div id="fetch-fill"></div></div>
+      <div id="fetch-status" class="status">Idle.</div>
+    </section>
+  </main>
+
+  <script>
+    const CHUNK_SIZE = 4 * 1024 * 1024;
+    const $ = (id) => document.getElementById(id);
+    const secretEl = $('secret');
+    const serverStatus = $('server-status');
+    const fileInput = $('file-input');
+    const btnUpload = $('btn-upload');
+    const btnPause = $('btn-pause');
+    const uploadFill = $('upload-fill');
+    const uploadStatus = $('upload-status');
+    const urlInput = $('url-input');
+    const btnFetch = $('btn-fetch');
+    const fetchFill = $('fetch-fill');
+    const fetchStatus = $('fetch-status');
+
+    let paused = false;
+    let pollTimer = null;
+
+    const fmtMB = (b) => `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    const authHeaders = () => ({ 'X-Upload-Secret': secretEl.value.trim() });
+
+    function setMsg(el, text, cls = '') {
+      el.textContent = text;
+      el.className = 'status' + (cls ? ` ${cls}` : '');
+    }
+
+    async function fetchStatusApi() {
+      const res = await fetch('/api/upload/status', { headers: authHeaders() });
+      const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    }
+
+    async function refreshStatus() {
+      try {
+        const st = await fetchStatusApi();
+        const parts = [];
+        parts.push(st.exists ? `APK LIVE (${fmtMB(st.size)})` : 'APK not installed yet');
+        if (st.partial_size > 0) parts.push(`Partial resume buffer: ${fmtMB(st.partial_size)}`);
+        if (st.fetch_active) parts.push(`Server fetching: ${fmtMB(st.fetch_downloaded)}`);
+        setMsg(serverStatus, parts.join(' · '), st.exists ? 'ok' : '');
+        if (st.fetch_active) startFetchPoll();
+        return st;
+      } catch (e) {
+        setMsg(serverStatus, e.message, 'err');
+        return null;
+      }
+    }
+
+    $('btn-check').addEventListener('click', refreshStatus);
+
+    $('btn-reset').addEventListener('click', async () => {
+      try {
+        const res = await fetch('/api/upload/reset', { method: 'POST', headers: authHeaders() });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        uploadFill.style.width = '0%';
+        setMsg(uploadStatus, 'Partial upload cleared.');
+        await refreshStatus();
+      } catch (e) {
+        setMsg(serverStatus, e.message, 'err');
+      }
+    });
+
+    btnPause.addEventListener('click', () => {
+      paused = true;
+      btnPause.disabled = true;
+      setMsg(uploadStatus, 'Pausing after current chunk…');
+    });
+
+    btnUpload.addEventListener('click', async () => {
+      const file = fileInput.files?.[0];
+      if (!file) { setMsg(uploadStatus, 'Please pick your local .apk file first.', 'err'); return; }
+      paused = false;
+      btnUpload.disabled = true;
+      btnPause.disabled = false;
+
+      try {
+        const st = await fetchStatusApi();
+        let offset = (st.partial_size > 0 && st.partial_size <= file.size) ? st.partial_size : 0;
+        const startOffset = offset;
+        const t0 = performance.now();
+
+        while (offset < file.size) {
+          if (paused) {
+            setMsg(uploadStatus, `Paused at ${fmtMB(offset)} / ${fmtMB(file.size)} — click Start / Resume to continue.`);
+            return;
+          }
+          const end = Math.min(file.size, offset + CHUNK_SIZE);
+          const blob = file.slice(offset, end);
+
+          let uploaded = false;
+          for (let attempt = 1; attempt <= 6; attempt++) {
+            try {
+              const res = await fetch(`/api/upload/chunk?offset=${offset}`, {
+                method: 'PUT',
+                headers: authHeaders(),
+                body: blob,
+              });
+              const data = await res.json().catch(() => ({}));
+              if (res.status === 409 && typeof data.expected_offset === 'number') {
+                offset = data.expected_offset;
+                uploaded = true;
+                break;
+              }
+              if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+              offset = data.partial_size;
+              uploaded = true;
+              break;
+            } catch (err) {
+              if (attempt === 6) throw err;
+              setMsg(uploadStatus, `Connection drop at ${fmtMB(offset)} — retrying (${attempt}/5)…`, 'err');
+              await new Promise((r) => setTimeout(r, 1500 * attempt));
+            }
+          }
+          if (!uploaded) throw new Error('Chunk upload aborted');
+
+          const pct = (offset / file.size) * 100;
+          const elapsed = Math.max(0.1, (performance.now() - t0) / 1000);
+          const bps = (offset - startOffset) / elapsed;
+          const eta = bps > 1024 ? `${Math.round((file.size - offset) / bps)}s left` : '';
+          uploadFill.style.width = `${pct.toFixed(1)}%`;
+          setMsg(
+            uploadStatus,
+            `${pct.toFixed(1)}% · ${fmtMB(offset)} / ${fmtMB(file.size)} · ${(bps / 1048576).toFixed(2)} MB/s ${eta}`
+          );
+        }
+
+        setMsg(uploadStatus, 'Verifying APK header and finalizing…');
+        const fin = await fetch('/api/upload/finish', { method: 'POST', headers: authHeaders() });
+        const fdata = await fin.json().catch(() => ({}));
+        if (!fin.ok) throw new Error(fdata.error || `HTTP ${fin.status}`);
+        uploadFill.style.width = '100%';
+        setMsg(uploadStatus, `Upload complete (${fmtMB(fdata.size)})! Ready to play.`, 'ok');
+        await refreshStatus();
+      } catch (e) {
+        setMsg(uploadStatus, `Error: ${e.message} (safe to click Start / Resume!)`, 'err');
+      } finally {
+        btnUpload.disabled = false;
+        btnPause.disabled = true;
+      }
+    });
+
+    function startFetchPoll() {
+      clearInterval(pollTimer);
+      pollTimer = setInterval(async () => {
+        try {
+          const st = await fetchStatusApi();
+          const pct = st.fetch_total > 0 ? Math.min(100, (st.fetch_downloaded / st.fetch_total) * 100) : 0;
+          if (st.fetch_active) {
+            fetchFill.style.width = st.fetch_total > 0 ? `${pct.toFixed(1)}%` : '35%';
+            setMsg(
+              fetchStatus,
+              st.fetch_total > 0
+                ? `Downloading on Fly.io: ${pct.toFixed(1)}% (${fmtMB(st.fetch_downloaded)} / ${fmtMB(st.fetch_total)})`
+                : `Downloading on Fly.io: ${fmtMB(st.fetch_downloaded)}…`
+            );
+          } else {
+            clearInterval(pollTimer);
+            btnFetch.disabled = false;
+            if (st.fetch_error) {
+              setMsg(fetchStatus, `Server fetch failed: ${st.fetch_error}`, 'err');
+            } else if (st.exists) {
+              fetchFill.style.width = '100%';
+              setMsg(fetchStatus, `Server download complete (${fmtMB(st.size)})! Ready to play.`, 'ok');
+            }
+            await refreshStatus();
+          }
+        } catch (e) {
+          clearInterval(pollTimer);
+          btnFetch.disabled = false;
+          setMsg(fetchStatus, e.message, 'err');
+        }
+      }, 1200);
+    }
+
+    btnFetch.addEventListener('click', async () => {
+      const url = urlInput.value.trim();
+      if (!url) { setMsg(fetchStatus, 'Paste a direct http(s) APK URL first.', 'err'); return; }
+      btnFetch.disabled = true;
+      fetchFill.style.width = '5%';
+      setMsg(fetchStatus, 'Starting server-side download on Fly.io…');
+      try {
+        const res = await fetch('/api/upload/fetch', {
+          method: 'POST',
+          headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        startFetchPoll();
+      } catch (e) {
+        btnFetch.disabled = false;
+        setMsg(fetchStatus, e.message, 'err');
+      }
+    });
+  </script>
+</body>
+</html>

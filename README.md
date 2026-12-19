@@ -84,9 +84,9 @@ One-time setup:
    ```
 2. Add the token as repository secret `FLY_API_TOKEN` under **Settings → Secrets and variables → Actions** on GitHub.
 3. Push to `master` — GitHub Actions provisions the 2 GB `ib_assets` Fly Volume mounted at `/data` and deploys the app.
-4. Upload `infinity-blade-1-0-12.apk` once to the mounted Fly Volume (persists across all future deploys):
+4. Set an admin upload secret and upload `infinity-blade-1-0-12.apk` once (persists across all future deploys):
    ```bash
-   fly sftp put infinity-blade-1-0-12.apk /data/infinity-blade-1-0-12.apk -a infinity-blade-reconstruct
+   fly secrets set UPLOAD_SECRET="choose-a-strong-password" -a infinity-blade-reconstruct
    ```
-   Nginx serves `/data/infinity-blade-1-0-12.apk` over HTTP `Range` requests so players load straight into the game with no manual upload prompt.
+   Then visit `https://infinity-blade-reconstruct.fly.dev/upload` to either **resume-upload in 4 MB chunks** (safe on slow/unstable connections) or **fetch from a direct download URL** directly on the Fly.io server. Once uploaded, you can optionally unset the secret (`fly secrets unset UPLOAD_SECRET -a infinity-blade-reconstruct`) to disable `/api/upload/*` completely.
 
