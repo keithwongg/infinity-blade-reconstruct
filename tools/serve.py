@@ -134,7 +134,6 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -157,9 +156,20 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
             return os.path.abspath(os.path.join("tools", "upload.html"))
         return super().translate_path(path)
 
+    def send_response(self, code, message=None):
+        self._status_code = code
+        super().send_response(code, message)
+
     def end_headers(self):
         self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Cache-Control", "no-cache")
+        clean = urllib.parse.urlsplit(getattr(self, "path", "") or "").path
+        status = getattr(self, "_status_code", 0)
+        if clean == f"/{APK_NAME}" and status in (200, 206, 304):
+            self.send_header("Cache-Control", "public, max-age=86400")
+        elif clean.startswith("/api/"):
+            self.send_header("Cache-Control", "no-store")
+        else:
+            self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
     def do_GET(self):
@@ -320,11 +330,14 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
         end = min(end, size - 1)
         length = end - start + 1
         f = open(path, "rb")
+        st = os.fstat(f.fileno())
         f.seek(start)
         self.send_response(206)
         self.send_header("Content-Type", self.guess_type(path))
         self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.send_header("Content-Length", str(length))
+        self.send_header("Last-Modified", self.date_time_string(st.st_mtime))
+        self.send_header("ETag", f'"{st.st_size}-{int(st.st_mtime)}"')
         self.end_headers()
         self._range_remaining = length
         return f
@@ -335,7 +348,7 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
             return super().copyfile(source, outputfile)
         self._range_remaining = None
         while rem > 0:
-            chunk = source.read(min(65536, rem))
+            chunk = source.read(min(524288, rem))
             if not chunk:
                 break
             outputfile.write(chunk)

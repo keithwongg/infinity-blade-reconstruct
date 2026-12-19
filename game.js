@@ -12,7 +12,12 @@ const LFH_SIZE = 30;
 const SWIPE_MIN_SQ = 24 * 24;
 const SAVE_KEY = 'ib_web_save_v1';
 const PROLOGUE_SEEN_KEY = 'ib_web_prologue_seen_v1';
+const PKG_CACHE_NAME = 'ib-apk-pkg-v1';
 const AUTO_APK_URL = './infinity-blade-1-0-12.apk';
+const IS_MOBILE = (
+  window.matchMedia?.('(pointer: coarse)').matches
+  || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')
+);
 const TRACKS = {
   menu: 'Menu-Main.mp3',
   explore: 'Boss1A.mp3',
@@ -402,12 +407,16 @@ let streamToken = 0;
 let heroStreamToken = 0;
 let navToken = 0;
 let storyToken = 0;
+let prefetchToken = 0;
+let prefetchTimer = 0;
 let activeStorySkip = null;
 let voiceToken = 0;
 let activeVoiceSrc = null;
 
 // APK source & caches
 let apkSource = null;
+let pkgCachePromise = null;
+const inFlightEntryReads = new Map();
 let apkEntriesByLowerBase = new Map();
 let apkEntriesByLowerPath = new Map();
 let apkMp3s = new Map();
@@ -473,6 +482,13 @@ let activeSlashStroke = []; // live pointer drag polyline
 const errMsg = (e) => e?.message || String(e);
 const setLoading = (msg) => { loadingBanner.textContent = msg || ''; };
 const clampPct = (v, max) => Math.max(0, Math.min(100, (v / (max || 1)) * 100));
+const nextPaint = () => new Promise((resolve) => {
+  if (document.hidden || typeof requestAnimationFrame !== 'function') {
+    setTimeout(resolve, 0);
+  } else {
+    requestAnimationFrame(() => setTimeout(resolve, 0));
+  }
+});
 
 function setError(msg) {
   clearTimeout(errorTimer);
@@ -525,12 +541,13 @@ function syncCanvasSize(notifyWasm) {
   }
 }
 
-// --- APK Byte Sources (HTTP Range + File.slice) ---
+// --- APK Byte Sources (HTTP Range + File.slice) & Persistent Cache API ---
 
 function makeFileSource(file) {
   return {
     name: file.name,
     size: file.size,
+    isRemote: false,
     async slice(start, len) {
       if (start < 0 || len < 0 || start + len > file.size) {
         throw new Error(`APK slice out of bounds (${start}+${len} > ${file.size})`);
@@ -547,6 +564,7 @@ function makeRangeSource(url, size, name) {
   return {
     name,
     size,
+    isRemote: true,
     async slice(start, len) {
       if (len === 0) return new Uint8Array(0);
       if (start < 0 || len < 0 || start + len > size) {
@@ -567,14 +585,106 @@ function makeRangeSource(url, size, name) {
   };
 }
 
+function getPkgCache() {
+  if (pkgCachePromise) return pkgCachePromise;
+  if (typeof caches === 'undefined') {
+    pkgCachePromise = Promise.resolve(null);
+    return pkgCachePromise;
+  }
+  pkgCachePromise = caches.open(PKG_CACHE_NAME).catch(() => null);
+  return pkgCachePromise;
+}
+
+function pkgCacheKey(src, entry) {
+  return `${src.size}:${entry.local_header_offset}:${entry.uncompressed_size}`;
+}
+
+function pkgCacheUrl(src, entry) {
+  return new URL(
+    `./_ib_pkg_cache/${src.size}/${entry.local_header_offset}/${entry.uncompressed_size}`,
+    window.location.href,
+  ).href;
+}
+
+async function writePkgCache(cacheUrl, bytes) {
+  const cache = await getPkgCache();
+  if (!cache) return;
+  const makeResp = () => new Response(bytes, {
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': String(bytes.byteLength),
+    },
+  });
+  try {
+    await cache.put(cacheUrl, makeResp());
+  } catch {
+    try {
+      const keys = await cache.keys();
+      for (const k of keys.slice(0, 4)) await cache.delete(k);
+      await cache.put(cacheUrl, makeResp());
+    } catch {}
+  }
+}
+
 async function readZipEntryBytes(src, entry) {
   if (!src || !entry) return null;
   if (entry.method !== 0) {
     throw new Error(`${entry.name}: expected STORE entry (got method ${entry.method})`);
   }
-  const lfh = await src.slice(entry.local_header_offset, LFH_SIZE);
-  const dataOff = parse_local_data_offset(lfh, entry.local_header_offset);
-  return src.slice(dataOff, entry.uncompressed_size);
+  const readDirect = async () => {
+    const lfh = await src.slice(entry.local_header_offset, LFH_SIZE);
+    const dataOff = parse_local_data_offset(lfh, entry.local_header_offset);
+    return src.slice(dataOff, entry.uncompressed_size);
+  };
+  if (!src.isRemote) return readDirect();
+
+  const key = pkgCacheKey(src, entry);
+  const existing = inFlightEntryReads.get(key);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const cacheUrl = pkgCacheUrl(src, entry);
+    const cache = await getPkgCache();
+    if (cache) {
+      try {
+        const hit = await cache.match(cacheUrl);
+        if (hit) {
+          const buf = await hit.arrayBuffer();
+          if (buf.byteLength === entry.uncompressed_size) {
+            return new Uint8Array(buf);
+          }
+          cache.delete(cacheUrl).catch(() => {});
+        }
+      } catch {}
+    }
+    const bytes = await readDirect();
+    if (bytes.byteLength === entry.uncompressed_size) {
+      await writePkgCache(cacheUrl, bytes);
+    }
+    return bytes;
+  })().finally(() => {
+    if (inFlightEntryReads.get(key) === task) {
+      inFlightEntryReads.delete(key);
+    }
+  });
+  inFlightEntryReads.set(key, task);
+  return task;
+}
+
+async function prefetchZipEntry(src, entry) {
+  if (!src?.isRemote || !entry || entry.method !== 0) return;
+  const key = pkgCacheKey(src, entry);
+  if (inFlightEntryReads.has(key)) return;
+  const cache = await getPkgCache();
+  if (!cache) return;
+  const cacheUrl = pkgCacheUrl(src, entry);
+  try {
+    const hit = await cache.match(cacheUrl);
+    if (hit && Number(hit.headers.get('content-length') || 0) === entry.uncompressed_size) {
+      return;
+    }
+  } catch {}
+  await readZipEntryBytes(src, entry).catch(() => {});
 }
 
 function findEntryBySuffix(suffix) {
@@ -656,7 +766,7 @@ async function streamAuthenticUiArt(myApk) {
     if (myApk !== apkToken) return;
 
     if (feBytes) {
-      uiArt.titleLogo = decodeUiDataUrl(feBytes, 'T_Title', 1024, true);
+      uiArt.titleLogo = decodeUiDataUrl(feBytes, 'T_Title', IS_MOBILE ? 512 : 1024, true);
       if (uiArt.titleLogo) {
         titleLogoImg.src = uiArt.titleLogo;
         titleLogoImg.hidden = false;
@@ -1065,10 +1175,17 @@ async function playTrack(trackName) {
   const myApk = apkToken;
   const myMusic = ++musicToken;
   try {
-    const lfh = await src.slice(entry.local_header_offset, LFH_SIZE);
-    if (myMusic !== musicToken || myApk !== apkToken) return;
-    const dataOff = parse_local_data_offset(lfh, entry.local_header_offset);
-    const url = await src.toObjectUrl(dataOff, entry.uncompressed_size, 'audio/mpeg');
+    let url;
+    if (src.isRemote) {
+      const bytes = await readZipEntryBytes(src, entry);
+      if (myMusic !== musicToken || myApk !== apkToken || !bytes) return;
+      url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
+    } else {
+      const lfh = await src.slice(entry.local_header_offset, LFH_SIZE);
+      if (myMusic !== musicToken || myApk !== apkToken) return;
+      const dataOff = parse_local_data_offset(lfh, entry.local_header_offset);
+      url = await src.toObjectUrl(dataOff, entry.uncompressed_size, 'audio/mpeg');
+    }
     if (myMusic !== musicToken || myApk !== apkToken) {
       URL.revokeObjectURL(url);
       return;
@@ -1093,6 +1210,7 @@ async function indexApkSource(src) {
   ++streamToken;
   ++heroStreamToken;
   ++navToken;
+  cancelPrefetch();
   cancelActiveStory();
   setError('');
   stopMusic();
@@ -1215,56 +1333,119 @@ async function streamInitialScene(myApk) {
   ]);
 }
 
+function cancelPrefetch() {
+  ++prefetchToken;
+  clearTimeout(prefetchTimer);
+  prefetchTimer = 0;
+}
+
+function getNextStagePackages(plan) {
+  if (!plan?.in_campaign || !catalog || !campaign) return [];
+  const inVault = plan.route === 'vault';
+  const encs = inVault ? (campaign.vault_encounters || []) : (campaign.citadel_encounters || []);
+  const curIdx = inVault ? (campaign.vault_stage || 0) : (campaign.encounter_index || 0);
+  const nextEnc = encs[curIdx + 1];
+  if (!nextEnc) return [];
+  const pkgs = [];
+  const nextArena = catalog.arenas.find((a) => a.id === nextEnc.arena_id);
+  const nextBoss = catalog.bosses.find((b) => b.id === nextEnc.boss_id);
+  if (nextArena?.package && nextArena.package !== loadedArenaPkg) pkgs.push(nextArena.package);
+  if (nextBoss?.package && nextBoss.package !== loadedBossPkg) pkgs.push(nextBoss.package);
+  return pkgs;
+}
+
+function scheduleNextStagePrefetch(plan, myApk) {
+  cancelPrefetch();
+  if (!apkSource?.isRemote || myApk !== apkToken) return;
+  const pkgs = getNextStagePackages(plan);
+  if (!pkgs.length) return;
+  const myPrefetch = prefetchToken;
+  prefetchTimer = setTimeout(async () => {
+    for (const pkgName of pkgs) {
+      if (myPrefetch !== prefetchToken || myApk !== apkToken || !apkSource?.isRemote) return;
+      const entry = findEntryByBase(pkgName);
+      if (entry) await prefetchZipEntry(apkSource, entry);
+    }
+  }, 1200);
+}
+
 async function streamPackagesForFight(plan, myApk = apkToken) {
   if (!game || !apkSource || myApk !== apkToken) return false;
+  cancelPrefetch();
   const myStream = ++streamToken;
   const isFresh = () => myApk === apkToken && myStream === streamToken;
 
+  const arenaEntry = (plan.arena_package && plan.arena_package !== loadedArenaPkg)
+    ? findEntryByBase(plan.arena_package)
+    : null;
+  const bossEntry = (plan.boss_package && plan.boss_package !== loadedBossPkg)
+    ? findEntryByBase(plan.boss_package)
+    : null;
+  const slotTasks = [
+    ['boss_weapon', plan.weapon_package],
+    ['boss_shield', plan.shield_package],
+  ].map(([slot, pkgName]) => {
+    const entry = (pkgName && loadedSlots.get(slot) !== pkgName) ? findEntryByBase(pkgName) : null;
+    const promise = entry ? readZipEntryBytes(apkSource, entry) : Promise.resolve(null);
+    promise.catch(() => {});
+    return { slot, pkgName, promise };
+  });
+
   try {
-    if (plan.arena_package && plan.arena_package !== loadedArenaPkg) {
-      const entry = findEntryByBase(plan.arena_package);
-      if (entry) {
-        setLoading(`Entering ${plan.title || plan.arena_id}…`);
-        const bytes = await readZipEntryBytes(apkSource, entry);
+    if (arenaEntry) {
+      setLoading(`Entering ${plan.title || plan.arena_id}…`);
+    } else if (bossEntry) {
+      setLoading(`Summoning ${plan.boss_name || plan.boss_id}…`);
+    }
+
+    // Download arena + boss packages in parallel instead of serially
+    const arenaPromise = arenaEntry ? readZipEntryBytes(apkSource, arenaEntry) : Promise.resolve(null);
+    const bossPromise = bossEntry ? readZipEntryBytes(apkSource, bossEntry) : Promise.resolve(null);
+    arenaPromise.catch(() => {});
+    bossPromise.catch(() => {});
+
+    if (arenaEntry) {
+      const bytes = await arenaPromise;
+      if (!isFresh()) return false;
+      if (bytes) {
+        await nextPaint();
         if (!isFresh()) return false;
         game.load_arena_package(plan.arena_id || plan.arena_package, bytes);
         loadedArenaPkg = plan.arena_package;
       }
     }
 
-    if (plan.boss_package && plan.boss_package !== loadedBossPkg) {
-      const entry = findEntryByBase(plan.boss_package);
-      if (entry) {
-        setLoading(`Summoning ${plan.boss_name || plan.boss_id}…`);
-        const bytes = await readZipEntryBytes(apkSource, entry);
+    if (bossEntry) {
+      setLoading(`Summoning ${plan.boss_name || plan.boss_id}…`);
+      const bytes = await bossPromise;
+      if (!isFresh()) return false;
+      if (bytes) {
+        await nextPaint();
         if (!isFresh()) return false;
         game.load_boss_package(plan.boss_id || plan.boss_package, bytes);
         loadedBossPkg = plan.boss_package;
       }
     }
 
-    for (const [slot, pkgName] of [
-      ['boss_weapon', plan.weapon_package],
-      ['boss_shield', plan.shield_package],
-    ]) {
-      if (!pkgName) {
-        if (loadedSlots.get(slot)) {
-          game.clear_equipment_slot(slot);
-          loadedSlots.delete(slot);
+    for (const st of slotTasks) {
+      if (!st.pkgName) {
+        if (loadedSlots.get(st.slot)) {
+          game.clear_equipment_slot(st.slot);
+          loadedSlots.delete(st.slot);
         }
         continue;
       }
-      if (loadedSlots.get(slot) !== pkgName) {
-        const entry = findEntryByBase(pkgName);
-        if (entry) {
-          const bytes = await readZipEntryBytes(apkSource, entry);
-          if (!isFresh()) return false;
-          game.load_equipment_package(slot, bytes);
-          loadedSlots.set(slot, pkgName);
+      if (loadedSlots.get(st.slot) !== st.pkgName) {
+        const bytes = await st.promise;
+        if (!isFresh()) return false;
+        if (bytes) {
+          game.load_equipment_package(st.slot, bytes);
+          loadedSlots.set(st.slot, st.pkgName);
         }
       }
     }
     syncBossPortrait(plan.boss_id);
+    if (isFresh()) scheduleNextStagePrefetch(plan, myApk);
     return isFresh();
   } finally {
     if (isFresh()) setLoading('');
@@ -1282,21 +1463,27 @@ async function streamHeroEquipment(myApk = apkToken) {
   const isFresh = () => myApk === apkToken && myHeroStream === heroStreamToken;
   heroEquipKey = key;
   const task = (async () => {
-    for (const [slot, pkgName] of [
+    const items = [
       ['hero_armor', ep.armor],
       ['hero_helmet', ep.helmet],
       ['hero_sword', ep.sword],
       ['hero_shield', ep.shield],
-    ]) {
-      if (!pkgName || loadedSlots.get(slot) === pkgName) continue;
-      const entry = findEntryByBase(pkgName);
-      if (!entry) continue;
-      try {
-        const bytes = await readZipEntryBytes(apkSource, entry);
-        if (!isFresh()) return;
-        game.load_equipment_package(slot, bytes);
-        loadedSlots.set(slot, pkgName);
-      } catch {}
+    ]
+      .filter(([slot, pkgName]) => pkgName && loadedSlots.get(slot) !== pkgName)
+      .map(([slot, pkgName]) => {
+        const entry = findEntryByBase(pkgName);
+        const promise = entry ? readZipEntryBytes(apkSource, entry).catch(() => null) : Promise.resolve(null);
+        return { slot, pkgName, promise };
+      });
+    for (const { slot, pkgName, promise } of items) {
+      const bytes = await promise;
+      if (!isFresh()) return;
+      if (bytes) {
+        try {
+          game.load_equipment_package(slot, bytes);
+          loadedSlots.set(slot, pkgName);
+        } catch {}
+      }
     }
   })().finally(() => {
     if (heroEquipPromise === task) {
@@ -2966,7 +3153,8 @@ async function boot() {
     syncCanvasSize(false);
     await ensureWasm();
     game = await GameRuntime.create(canvas);
-    backendPill.textContent = `Renderer: ${game.backend_name()}`;
+    game.set_mobile_quality(IS_MOBILE);
+    backendPill.textContent = `Renderer: ${game.backend_name()}${IS_MOBILE ? ' · Mobile' : ''}`;
     syncCanvasSize(true);
 
     const saved = localStorage.getItem(SAVE_KEY);

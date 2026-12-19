@@ -131,6 +131,7 @@ pub struct GameRuntime {
     catalog: GameCatalog,
     campaign: CampaignState,
     state: CombatState,
+    mobile_quality: bool,
     in_citadel: bool,
     outcome_recorded: bool,
     last_reward: Option<RewardSummary>,
@@ -209,6 +210,7 @@ impl GameRuntime {
             catalog,
             campaign,
             state,
+            mobile_quality: false,
             in_citadel: true,
             outcome_recorded: false,
             last_reward: None,
@@ -269,6 +271,10 @@ impl GameRuntime {
         self.renderer.resize(width, height);
     }
 
+    pub fn set_mobile_quality(&mut self, mobile: bool) {
+        self.mobile_quality = mobile;
+    }
+
     pub fn load_game_data(
         &mut self,
         sword_items_ini: &[u8],
@@ -319,7 +325,10 @@ impl GameRuntime {
             sm_sections.insert(*sm_idx, mesh.sections.clone());
         }
 
-        // Decode & upload referenced textures (2048px sky domes, 1024px arena diffuse, 512px normals, full GPU mipmaps!)
+        // Decode & upload referenced textures (desktop: 2048 sky / 1024 diffuse / 512 normal; mobile: halved for 4x faster ASTC decode)
+        let sky_cap: u32 = if self.mobile_quality { 1024 } else { 2048 };
+        let diff_cap_lit: u32 = if self.mobile_quality { 512 } else { 1024 };
+        let norm_cap: u32 = if self.mobile_quality { 256 } else { 512 };
         let mut tex_cache: BTreeMap<i32, u32> = BTreeMap::new();
         let mut mat_cache: BTreeMap<i32, (u32, u32, BlendMode, [f32; 3], f32, f32, bool)> =
             BTreeMap::new();
@@ -358,7 +367,7 @@ impl GameRuntime {
                 if mat.emissive_texture.is_some() {
                     emissive = 0.42;
                 }
-                let diff_cap = if unlit { 2048 } else { 1024 };
+                let diff_cap = if unlit { sky_cap } else { diff_cap_lit };
                 if let Some(tref) = mat.base_texture {
                     d_handle = *tex_cache.entry(tref).or_insert_with(|| {
                         if tref > 0 {
@@ -384,7 +393,7 @@ impl GameRuntime {
                                     &pkg,
                                     bytes,
                                     (nref - 1) as usize,
-                                    512,
+                                    norm_cap,
                                 ) {
                                     let h = renderer.upload_texture(dt.width, dt.height, &dt.rgba8, false);
                                     bag.textures.push(h);
@@ -490,8 +499,9 @@ impl GameRuntime {
         let anim_sets = ue3::anim::parse_anim_sets(&pkg, bytes).map_err(|e| e.0)?;
         let wavs = ue3::audio::extract_package_wavs(&pkg, bytes);
 
+        let max_tex_dim = if self.mobile_quality { 512 } else { 1024 };
         let mut next_bag = ResourceBag::new();
-        let part = match load_skinned_part_from_pkg(&pkg, bytes, 1024, &mut self.renderer, &mut next_bag) {
+        let part = match load_skinned_part_from_pkg(&pkg, bytes, max_tex_dim, &mut self.renderer, &mut next_bag) {
             Ok(p) => p,
             Err(e) => {
                 next_bag.clear(&mut self.renderer);
@@ -546,8 +556,9 @@ impl GameRuntime {
         ) {
             return Err(format!("unknown equipment slot '{slot}'"));
         }
+        let max_tex_dim = if self.mobile_quality { 512 } else { 1024 };
         let mut next_bag = ResourceBag::new();
-        let part = match load_skinned_part_from_pkg(&pkg, bytes, 1024, &mut self.renderer, &mut next_bag) {
+        let part = match load_skinned_part_from_pkg(&pkg, bytes, max_tex_dim, &mut self.renderer, &mut next_bag) {
             Ok(p) => p,
             Err(e) => {
                 next_bag.clear(&mut self.renderer);
@@ -1288,13 +1299,14 @@ fn load_skinned_part_from_pkg(
                 });
             }
             if let Some(nref) = mat.normal_texture {
+                let norm_cap = (max_tex_dim / 2).clamp(128, 512);
                 n_handle = *tex_cache.entry(nref).or_insert_with(|| {
                     if nref > 0 {
                         if let Ok(dt) = ue3::texture::decode_texture2d(
                             pkg,
                             bytes,
                             (nref - 1) as usize,
-                            max_tex_dim.min(512),
+                            norm_cap,
                         ) {
                             let h = renderer.upload_texture(dt.width, dt.height, &dt.rgba8, false);
                             bag.textures.push(h);
