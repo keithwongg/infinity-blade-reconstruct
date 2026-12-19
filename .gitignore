@@ -1,0 +1,8 @@
+*.apk
+*.xxx
+/target
+/pkg
+/docs
+.DS_Store
+/.worktrees
+/.superpowers

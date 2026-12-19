@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>APK &amp; UE3 Package Explorer</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #111317;
+      --panel: #181b21;
+      --panel-alt: #1f242d;
+      --border: #2c3340;
+      --text: #e6eaf0;
+      --muted: #939eae;
+      --accent: #5ea1ff;
+      --accent-bg: #1d2f4a;
+      --err-bg: #3b191d;
+      --err-border: #8f323c;
+      --err-text: #ffc7cd;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.4 var(--sans);
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    #apk-input {
+      font: 13px var(--sans);
+      color: var(--text);
+    }
+
+    #status {
+      margin-left: auto;
+      color: var(--muted);
+      font-size: 13px;
+      font-family: var(--mono);
+    }
+
+    #error {
+      padding: 8px 14px;
+      background: var(--err-bg);
+      border-bottom: 1px solid var(--err-border);
+      color: var(--err-text);
+      font-size: 13px;
+      word-break: break-word;
+    }
+
+    #error:empty, #class-chips:empty { display: none; }
+
+    main {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+    }
+
+    aside {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+    }
+
+    .controls {
+      display: flex;
+      gap: 6px;
+      padding: 8px;
+      align-items: center;
+    }
+
+    input[type="search"] {
+      flex: 1;
+      min-width: 0;
+      padding: 6px 8px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--bg);
+      color: var(--text);
+      font: 13px var(--sans);
+    }
+
+    input[type="search"]:focus, button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -1px;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 4px;
+      padding: 0 8px 8px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .controls .tabs {
+      padding: 0;
+      border-bottom: 0;
+    }
+
+    button {
+      font: 12px/1.2 var(--sans);
+      color: var(--text);
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 5px 10px;
+      cursor: pointer;
+    }
+
+    button:hover { border-color: var(--accent); }
+
+    .tabs button { flex: 1; white-space: nowrap; }
+
+    #pkg-list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 4px;
+    }
+
+    .pkg-item {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      text-align: left;
+      padding: 5px 8px;
+      margin-bottom: 2px;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      background: transparent;
+      font: 12px/1.35 var(--mono);
+    }
+
+    button.pkg-item:hover {
+      background: var(--panel-alt);
+      border-color: transparent;
+    }
+
+    button.active, button.pkg-item.active {
+      background: var(--accent-bg);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .pkg-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+
+    .pkg-size {
+      color: var(--muted);
+      white-space: nowrap;
+      font-size: 11px;
+    }
+
+    section.detail {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+    }
+
+    #pkg-meta {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+    }
+
+    .meta-title {
+      font: 600 14px/1.3 var(--mono);
+      margin-bottom: 2px;
+      word-break: break-all;
+    }
+
+    .meta-path {
+      color: var(--muted);
+      font: 12px var(--mono);
+      margin-bottom: 8px;
+      word-break: break-all;
+    }
+
+    .meta-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 16px;
+      margin: 0;
+      font: 12px var(--mono);
+    }
+
+    .meta-pair { display: flex; gap: 6px; }
+    .meta-pair dt { color: var(--muted); }
+    .meta-pair dd { margin: 0; }
+
+    #class-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      max-height: 116px;
+      overflow-y: auto;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    #class-chips button {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 3px 7px;
+      border-radius: 12px;
+    }
+
+    .detail .controls {
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .table-wrap {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 0 14px 14px;
+    }
+
+    #obj-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font: 12px/1.4 var(--mono);
+    }
+
+    #obj-table th {
+      position: sticky;
+      top: 0;
+      background: var(--bg);
+      color: var(--muted);
+      text-align: left;
+      font-weight: 600;
+      padding: 8px 8px 6px 0;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    #obj-table td {
+      padding: 4px 8px 4px 0;
+      border-bottom: 1px solid var(--panel-alt);
+      vertical-align: top;
+      word-break: break-word;
+    }
+
+    #obj-table th.num, #obj-table td.num {
+      text-align: right;
+      white-space: nowrap;
+      word-break: normal;
+    }
+
+    #obj-table tbody tr:hover { background: var(--panel); }
+
+    #show-more {
+      display: block;
+      margin: 12px auto 4px;
+      padding: 6px 14px;
+    }
+
+    #show-more[hidden] { display: none; }
+
+    .empty {
+      padding: 12px 8px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    @media (max-width: 720px) {
+      body { overflow: auto; }
+      main { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+      aside { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>APK &amp; UE3 Package Explorer</h1>
+    <input type="file" id="apk-input" accept=".apk" aria-label="Select APK file">
+    <div id="status" aria-live="polite">No APK loaded</div>
+  </header>
+  <div id="error" role="alert"></div>
+  <main>
+    <aside aria-label="Archive entries">
+      <div class="controls">
+        <input type="search" id="pkg-filter" placeholder="Filter files…" aria-label="Filter archive files">
+      </div>
+      <div class="tabs" role="tablist" aria-label="File type">
+        <button type="button" id="tab-xxx" role="tab" aria-selected="true" class="active">.xxx</button>
+        <button type="button" id="tab-mp3" role="tab" aria-selected="false">.mp3</button>
+      </div>
+      <div id="pkg-list">
+        <div class="empty">Open a local .apk file to browse packages.</div>
+      </div>
+    </aside>
+    <section class="detail" aria-label="Package details">
+      <div id="pkg-meta">
+        <div class="empty">Select a .xxx package to inspect its header, exports, and imports.</div>
+      </div>
+      <div id="class-chips" aria-label="Filter exports by class"></div>
+      <div class="controls">
+        <input type="search" id="obj-filter" placeholder="Filter exports or imports…" aria-label="Filter objects">
+        <div class="tabs" role="tablist" aria-label="Object table">
+          <button type="button" id="tab-exports" role="tab" aria-selected="true" class="active">Exports</button>
+          <button type="button" id="tab-imports" role="tab" aria-selected="false">Imports</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table id="obj-table"></table>
+        <button type="button" id="show-more" hidden>Show more</button>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

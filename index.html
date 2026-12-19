@@ -1,0 +1,1155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Infinity Blade</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #05060a;
+      --panel: rgba(11, 13, 19, 0.90);
+      --panel-solid: rgba(13, 15, 22, 0.96);
+      --border: rgba(206, 168, 96, 0.34);
+      --border-strong: rgba(238, 200, 124, 0.78);
+      --gold: #dfb86b;
+      --gold-bright: #ffebb6;
+      --crimson: #c62e39;
+      --crimson-bright: #ff5864;
+      --steel: #8cc7ff;
+      --magic: #72d6ff;
+      --emerald: #44c47d;
+      --text: #f3efe4;
+      --muted: #aba394;
+      --serif: Georgia, "Palatino Linotype", "Times New Roman", serif;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      overscroll-behavior: none;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.4 var(--sans);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #viewport {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+      cursor: crosshair;
+    }
+    body.mode-explore #viewport,
+    body.armory-open #viewport { cursor: grab; }
+    body.mode-explore #viewport:active,
+    body.armory-open #viewport:active { cursor: grabbing; }
+
+    #vfx-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 14;
+    }
+
+    /* Cinematic letterbox bars for Title, Prologue, Boss Intro & Victory */
+    .letterbox {
+      position: fixed;
+      left: 0;
+      right: 0;
+      height: 0;
+      background: linear-gradient(180deg, #020204, #05060a);
+      z-index: 18;
+      pointer-events: none;
+      transition: height 520ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #lb-top { top: 0; border-bottom: 1px solid rgba(223, 184, 107, 0.14); }
+    #lb-bot { bottom: 0; border-top: 1px solid rgba(223, 184, 107, 0.14); }
+    body.cinematic #lb-top,
+    body.cinematic #lb-bot { height: clamp(34px, 7.5vh, 68px); }
+
+    /* Loading pill */
+    #loading-banner {
+      position: fixed;
+      left: 50%;
+      top: 12px;
+      transform: translateX(-50%);
+      z-index: 60;
+      padding: 5px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: rgba(11, 13, 20, 0.94);
+      color: var(--gold-bright);
+      font: 600 11px/1.2 var(--mono);
+      letter-spacing: 0.04em;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.72);
+      pointer-events: none;
+    }
+    #loading-banner:empty { display: none; }
+
+    /* ================= TITLE SCREEN OVERLAY ================= */
+    #title-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 26;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: max(46px, 9vh) 20px max(48px, 9.5vh);
+      background: radial-gradient(ellipse at 50% 48%, rgba(6, 8, 14, 0.06) 20%, rgba(4, 5, 9, 0.72) 100%);
+      pointer-events: none;
+    }
+    #title-screen[hidden] { display: none; }
+
+    .title-crest {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      text-align: center;
+      pointer-events: auto;
+    }
+    #title-logo-img {
+      max-width: min(460px, 82vw);
+      max-height: 155px;
+      object-fit: contain;
+      filter: drop-shadow(0 8px 28px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 20px rgba(223, 184, 107, 0.25));
+    }
+    #title-logo-img[hidden] { display: none; }
+    #title-logo-fallback {
+      margin: 0;
+      font: 700 clamp(32px, 6.2vw, 58px)/1.04 var(--serif);
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--gold-bright);
+      text-shadow: 0 4px 28px rgba(0, 0, 0, 0.95), 0 0 36px rgba(223, 184, 107, 0.45);
+    }
+    #title-sub {
+      margin: 0;
+      font: 600 12px/1.3 var(--serif);
+      letter-spacing: 0.26em;
+      text-transform: uppercase;
+      color: var(--gold);
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.95);
+    }
+
+    .title-actions {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      pointer-events: auto;
+      width: min(360px, 92vw);
+    }
+    .ib-cta-btn {
+      width: 100%;
+      padding: 14px 22px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: linear-gradient(180deg, rgba(162, 118, 44, 0.92), rgba(86, 58, 16, 0.94));
+      color: #fff8e6;
+      font: 700 15px/1.1 var(--serif);
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      cursor: pointer;
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.7), 0 0 24px rgba(223, 184, 107, 0.25);
+      transition: transform 120ms, filter 120ms;
+    }
+    .ib-cta-btn:hover:not(:disabled) { filter: brightness(1.12); transform: translateY(-1px); }
+    .ib-cta-btn:disabled { opacity: 0.55; cursor: wait; }
+
+    .title-sub-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+    }
+    .ghost-btn {
+      padding: 8px 14px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: rgba(12, 14, 22, 0.82);
+      color: var(--gold-bright);
+      font: 600 11px/1.2 var(--serif);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+    }
+    .ghost-btn:hover { border-color: var(--border-strong); background: rgba(44, 34, 16, 0.85); }
+
+    #apk-drop-bar {
+      padding: 7px 14px;
+      border-radius: 6px;
+      border: 1px dashed rgba(206, 168, 96, 0.45);
+      background: rgba(10, 12, 18, 0.82);
+      color: var(--muted);
+      font: 500 11px/1.3 var(--mono);
+      cursor: pointer;
+      text-align: center;
+    }
+    #apk-drop-bar.drag-over, #apk-drop-bar:hover { border-color: var(--gold-bright); color: var(--gold-bright); }
+    #apk-drop-bar.loaded { border-style: solid; border-color: rgba(206, 168, 96, 0.22); font-size: 10px; opacity: 0.8; }
+
+    /* ================= PROLOGUE / STORY SUBTITLES ================= */
+    #story-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 25;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: center;
+      padding: 0 24px max(78px, 12vh);
+    }
+    #story-layer[hidden] { display: none; }
+
+    #bloodline-card {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      background: rgba(4, 5, 8, 0.88);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 600ms ease;
+    }
+    #bloodline-card.visible { opacity: 1; }
+    #bloodline-card-eyebrow {
+      font: 600 13px/1 var(--serif);
+      letter-spacing: 0.34em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+    #bloodline-card-title {
+      font: 700 clamp(28px, 5vw, 48px)/1.1 var(--serif);
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--gold-bright);
+      text-shadow: 0 0 28px rgba(223, 184, 107, 0.45);
+    }
+
+    #subtitle-box {
+      max-width: min(680px, 92vw);
+      padding: 12px 20px;
+      border-radius: 6px;
+      border: 1px solid rgba(206, 168, 96, 0.32);
+      background: rgba(7, 8, 13, 0.82);
+      text-align: center;
+      backdrop-filter: blur(4px);
+      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.8);
+    }
+    #subtitle-box:empty { display: none; }
+    #subtitle-speaker {
+      display: block;
+      margin-bottom: 4px;
+      font: 700 11px/1 var(--serif);
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+    #subtitle-text {
+      font: italic 16px/1.45 var(--serif);
+      color: var(--text);
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95);
+    }
+
+    #skip-story-btn {
+      position: fixed;
+      right: 20px;
+      bottom: max(16px, 2.2vh);
+      z-index: 28;
+      pointer-events: auto;
+    }
+
+    #story-choices {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 14px;
+      width: min(560px, 92vw);
+      pointer-events: auto;
+      z-index: 28;
+    }
+    #story-choices[hidden] { display: none; }
+    .story-choice-btn {
+      flex: 1 1 210px;
+      padding: 13px 18px;
+      border-radius: 5px;
+      border: 1px solid var(--border-strong);
+      background: linear-gradient(180deg, rgba(162, 118, 44, 0.94), rgba(86, 58, 16, 0.96));
+      color: #fff8e6;
+      font: 700 13px/1.2 var(--serif);
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      cursor: pointer;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.8);
+      transition: transform 120ms, filter 120ms;
+    }
+    .story-choice-btn:hover { filter: brightness(1.14); transform: translateY(-1px); }
+    .story-choice-btn.dark {
+      border-color: rgba(255, 88, 100, 0.72);
+      background: linear-gradient(180deg, rgba(128, 28, 38, 0.94), rgba(62, 12, 18, 0.96));
+      color: #ffe2e5;
+    }
+    .vault-pill {
+      border-color: rgba(114, 214, 255, 0.65) !important;
+      color: #c8f0ff !important;
+    }
+    .vault-cta {
+      border-color: rgba(114, 214, 255, 0.8) !important;
+      background: linear-gradient(180deg, rgba(36, 98, 148, 0.94), rgba(16, 48, 82, 0.96)) !important;
+    }
+    .ending-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .ending-badge {
+      padding: 4px 8px;
+      border-radius: 4px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(18, 21, 30, 0.7);
+      color: var(--muted);
+      font: 600 10px/1.1 var(--mono);
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+    .ending-badge.earned {
+      border-color: var(--border-strong);
+      background: rgba(84, 62, 22, 0.58);
+      color: var(--gold-bright);
+    }
+    .vault-section-title {
+      margin: 12px 0 4px;
+      font: 700 11px/1.2 var(--serif);
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--magic);
+    }
+
+    /* ================= BOSS INTRO NAMEPLATE ================= */
+    #boss-intro-banner {
+      position: fixed;
+      left: 50%;
+      bottom: max(82px, 12vh);
+      transform: translateX(-50%);
+      z-index: 24;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 22px 10px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: linear-gradient(90deg, rgba(16, 12, 10, 0.92), rgba(28, 18, 12, 0.86), rgba(14, 12, 16, 0.92));
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.88), 0 0 28px rgba(223, 184, 107, 0.25);
+      pointer-events: none;
+    }
+    #boss-intro-banner[hidden] { display: none; }
+    #intro-boss-portrait {
+      width: 58px;
+      height: 58px;
+      border-radius: 50%;
+      border: 2px solid var(--gold-bright);
+      object-fit: cover;
+      background: #101218;
+    }
+    #intro-boss-title {
+      font: 700 clamp(20px, 3.6vw, 28px)/1.1 var(--serif);
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--gold-bright);
+    }
+    #intro-boss-sub {
+      font: 600 11px/1.3 var(--mono);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+
+    /* ================= EXPLORE HUD STRIP ================= */
+    #explore-hud {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 22;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      padding: max(12px, env(safe-area-inset-top)) 16px 0;
+      pointer-events: none;
+    }
+    #explore-hud[hidden] { display: none; }
+
+    .explore-loc {
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: rgba(10, 12, 18, 0.78);
+      backdrop-filter: blur(5px);
+      pointer-events: auto;
+    }
+    #explore-bloodline {
+      display: block;
+      font: 600 10px/1 var(--serif);
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+    #explore-stage-name {
+      display: block;
+      margin-top: 3px;
+      font: 700 16px/1.15 var(--serif);
+      letter-spacing: 0.08em;
+      color: var(--gold-bright);
+    }
+    #explore-tip {
+      position: fixed;
+      left: 50%;
+      bottom: max(20px, env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      z-index: 22;
+      padding: 7px 16px;
+      border-radius: 999px;
+      border: 1px solid rgba(114, 214, 255, 0.42);
+      background: rgba(8, 12, 20, 0.8);
+      color: #d7f2ff;
+      font: 600 11px/1.2 var(--sans);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      pointer-events: none;
+      backdrop-filter: blur(4px);
+    }
+    #explore-tip[hidden] { display: none; }
+
+    /* ================= AUTHENTIC COMBAT HUD ================= */
+    #combat-hud {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 22;
+      pointer-events: none;
+      display: grid;
+      grid-template-columns: minmax(170px, 1fr) auto minmax(170px, 1fr);
+      align-items: start;
+      gap: 12px;
+      padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left));
+    }
+    #combat-hud[hidden] { display: none; }
+
+    /* Top-left: Hero Health Bar + Circular Super & Magic Gauges (real B_UI.xxx textures!) */
+    .hero-hud {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      max-width: 280px;
+    }
+    .bar-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95);
+    }
+    .bar-title {
+      font: 700 12px/1 var(--serif);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--gold-bright);
+    }
+    .bar-num {
+      font: 600 11px/1 var(--mono);
+      color: var(--muted);
+    }
+
+    .ib-bar {
+      position: relative;
+      width: 100%;
+      height: 13px;
+      border-radius: 2px;
+      border: 1px solid rgba(223, 184, 107, 0.58);
+      background: linear-gradient(180deg, rgba(6, 7, 11, 0.94), rgba(18, 20, 28, 0.9));
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.7), inset 0 1px 4px rgba(0, 0, 0, 0.9);
+      overflow: hidden;
+    }
+    .ib-bar-fill {
+      height: 100%;
+      width: 100%;
+      transition: width 80ms ease-out;
+    }
+    #player-hp-fill { background: linear-gradient(180deg, #4be08a, #1d7a47); }
+    #player-hp-fill.low { background: linear-gradient(180deg, #ff6470, #9c1b25); }
+    #boss-hp-fill { background: linear-gradient(180deg, #ef534f, #8f161f); }
+
+    .gauge-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      pointer-events: auto;
+    }
+    .circle-gauge {
+      position: relative;
+      width: 58px;
+      height: 58px;
+      padding: 0;
+      border: 2px solid rgba(206, 168, 96, 0.45);
+      border-radius: 50%;
+      background: radial-gradient(circle at 50% 45%, rgba(28, 30, 42, 0.92), rgba(9, 10, 16, 0.95));
+      cursor: pointer;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.72);
+      transition: transform 120ms, border-color 140ms, box-shadow 140ms;
+    }
+    .circle-gauge img.gauge-base,
+    .circle-gauge img.gauge-fill-img {
+      position: absolute;
+      inset: 3px;
+      width: calc(100% - 6px);
+      height: calc(100% - 6px);
+      object-fit: contain;
+      pointer-events: none;
+    }
+    .circle-gauge img.gauge-fill-img {
+      clip-path: inset(100% 0 0 0);
+      transition: clip-path 100ms linear;
+    }
+    .circle-gauge .gauge-fallback {
+      position: relative;
+      z-index: 2;
+      font: 700 9px/1.1 var(--sans);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--gold-bright);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 1);
+      text-align: center;
+      padding: 0 3px;
+    }
+    .circle-gauge.has-art .gauge-fallback {
+      position: absolute;
+      bottom: 3px;
+      font-size: 8px;
+      background: rgba(0, 0, 0, 0.6);
+      border-radius: 3px;
+      padding: 1px 3px;
+    }
+    .circle-gauge.ready {
+      border-color: var(--gold-bright);
+      box-shadow: 0 0 22px rgba(255, 224, 140, 0.75);
+      animation: pulse-ring 520ms ease-in-out infinite alternate;
+    }
+    #btn-magic.ready {
+      border-color: var(--magic);
+      box-shadow: 0 0 22px rgba(114, 214, 255, 0.8);
+    }
+    @keyframes pulse-ring {
+      from { transform: scale(1); }
+      to { transform: scale(1.07); }
+    }
+
+    /* Top-Center: Discreet Character / Pause Controls */
+    .top-center-tools {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      pointer-events: auto;
+    }
+    .icon-pill {
+      padding: 6px 11px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: rgba(11, 13, 20, 0.82);
+      color: var(--gold-bright);
+      font: 700 10px/1.2 var(--serif);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+    }
+    .icon-pill:hover { border-color: var(--border-strong); background: rgba(45, 34, 15, 0.85); }
+
+    /* Top-Right: Boss Portrait (B_UI_Boss.xxx) + Ornate Boss HP Bar */
+    .boss-hud {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      max-width: 310px;
+      justify-self: end;
+      width: 100%;
+    }
+    .boss-hud-bars {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+    #hud-boss-portrait {
+      width: 50px;
+      height: 50px;
+      border-radius: 50%;
+      border: 2px solid rgba(223, 184, 107, 0.72);
+      object-fit: cover;
+      background: rgba(14, 16, 22, 0.9);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.8);
+      flex: 0 0 auto;
+    }
+    #hud-boss-portrait[hidden] { display: none; }
+
+    /* Center combat callout */
+    #callout {
+      position: fixed;
+      left: 50%;
+      top: 26%;
+      z-index: 20;
+      pointer-events: none;
+      transform: translate(-50%, -50%) scale(0.88);
+      opacity: 0;
+      font: 700 clamp(22px, 4.2vw, 38px)/1.1 var(--serif);
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      text-align: center;
+      white-space: nowrap;
+      color: var(--gold-bright);
+      text-shadow: 0 3px 18px rgba(0, 0, 0, 0.98), 0 0 26px rgba(223, 184, 107, 0.65);
+      transition: opacity 200ms ease, transform 200ms ease;
+    }
+    #callout:empty { display: none; }
+    #callout.visible { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    #callout[data-tone="crimson"] { color: var(--crimson-bright); text-shadow: 0 3px 18px #000, 0 0 22px rgba(255, 68, 82, 0.6); }
+    #callout[data-tone="steel"] { color: var(--steel); }
+    #callout[data-tone="magic"] { color: var(--magic); }
+
+    /* ================= BOTTOM COMBAT CONTROLS (AUTHENTIC IB LAYOUT) ================= */
+    #controls {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: max(14px, env(safe-area-inset-bottom));
+      z-index: 22;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      padding: 0 max(18px, env(safe-area-inset-right)) 0 max(18px, env(safe-area-inset-left));
+      pointer-events: none;
+    }
+    #controls[hidden] { display: none; }
+
+    .dodge-btn {
+      pointer-events: auto;
+      width: clamp(82px, 14vw, 118px);
+      height: 62px;
+      border-radius: 36px;
+      border: 1px solid rgba(206, 168, 96, 0.45);
+      background: radial-gradient(circle at 50% 45%, rgba(28, 32, 46, 0.78), rgba(10, 12, 18, 0.88));
+      color: var(--gold-bright);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      cursor: pointer;
+      touch-action: none;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.65);
+      transition: transform 90ms, border-color 110ms, box-shadow 110ms;
+    }
+    .dodge-btn .chevron { font-size: 22px; line-height: 1; }
+    .dodge-btn .key-hint { font: 600 9px/1 var(--mono); color: var(--muted); letter-spacing: 0.08em; }
+    .dodge-btn:hover { border-color: var(--border-strong); }
+    .dodge-btn:active, .dodge-btn.flash {
+      transform: scale(0.94);
+      border-color: var(--gold-bright);
+      box-shadow: 0 0 24px rgba(255, 224, 140, 0.55);
+    }
+
+    .shield-wrap {
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+    }
+    #btn-block {
+      position: relative;
+      width: 84px;
+      height: 84px;
+      padding: 0;
+      border: 2px solid rgba(206, 168, 96, 0.52);
+      border-radius: 50%;
+      background: radial-gradient(circle at 50% 40%, rgba(32, 42, 62, 0.84), rgba(10, 13, 20, 0.92));
+      color: var(--gold-bright);
+      cursor: pointer;
+      touch-action: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.78);
+      transition: transform 90ms, border-color 110ms, box-shadow 110ms;
+      overflow: hidden;
+    }
+    #shield-btn-img {
+      position: absolute;
+      inset: 4px;
+      width: calc(100% - 8px);
+      height: calc(100% - 8px);
+      object-fit: contain;
+      pointer-events: none;
+    }
+    #shield-btn-img[hidden] { display: none; }
+    #btn-block .shield-label {
+      position: relative;
+      z-index: 2;
+      font: 700 10px/1 var(--serif);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      text-shadow: 0 1px 6px #000;
+    }
+    #btn-block.has-art .shield-label {
+      position: absolute;
+      bottom: 6px;
+      font-size: 9px;
+      background: rgba(0, 0, 0, 0.62);
+      padding: 1px 5px;
+      border-radius: 3px;
+    }
+    #btn-block.active {
+      transform: scale(0.95);
+      border-color: var(--steel);
+      box-shadow: 0 0 26px rgba(140, 199, 255, 0.75);
+    }
+    #btn-block.broken {
+      border-color: var(--crimson-bright);
+      box-shadow: 0 0 18px rgba(255, 88, 100, 0.45);
+      opacity: 0.78;
+    }
+    .shield-pips {
+      width: 96px;
+      height: 6px;
+      border-radius: 999px;
+      border: 1px solid rgba(140, 199, 255, 0.35);
+      background: rgba(8, 10, 16, 0.88);
+      overflow: hidden;
+    }
+    #shield-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #3b7bc8, var(--steel));
+      transition: width 90ms ease-out;
+    }
+    #shield-fill.broken { background: linear-gradient(90deg, #751822, var(--crimson-bright)); }
+
+    /* ================= VICTORY / DEFEAT BANNER ================= */
+    #result-banner {
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 30;
+      width: min(440px, calc(100vw - 32px));
+      padding: 22px 22px 18px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--panel-solid);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.9), 0 0 36px rgba(223, 184, 107, 0.2);
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    #result-banner[hidden] { display: none; }
+    #result-title {
+      margin: 0;
+      font: 700 clamp(24px, 4.5vw, 32px)/1.1 var(--serif);
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--gold-bright);
+    }
+    #result-banner[data-mode="defeat"] #result-title { color: var(--crimson-bright); }
+    #result-sub { margin: 0; color: var(--muted); font-size: 13px; }
+    #result-rewards {
+      padding: 10px 12px;
+      border-radius: 6px;
+      border: 1px solid rgba(68, 196, 125, 0.45);
+      background: rgba(14, 38, 26, 0.78);
+      color: #c8ffe0;
+      font: 600 12px/1.4 var(--mono);
+    }
+    #result-rewards:empty { display: none; }
+    .result-btns {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    /* ================= CHARACTER / 3D ARMORY / STORE / CITADEL DRAWER ================= */
+    #character-drawer {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      bottom: 14px;
+      width: min(430px, calc(100vw - 28px));
+      z-index: 35;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--panel-solid);
+      box-shadow: 0 20px 56px rgba(0, 0, 0, 0.9);
+    }
+    #character-drawer[hidden] { display: none; }
+
+    .drawer-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .drawer-head h2 {
+      margin: 0;
+      font: 700 17px/1.1 var(--serif);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--gold-bright);
+    }
+    .stats-strip {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(8, 10, 15, 0.86);
+      font: 600 11px/1.2 var(--mono);
+      color: var(--gold);
+    }
+
+    .cat-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .cat-btn {
+      flex: 1 1 auto;
+      padding: 6px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: rgba(18, 21, 30, 0.86);
+      color: var(--muted);
+      font: 700 10px/1.1 var(--sans);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      cursor: pointer;
+    }
+    .cat-btn.active { border-color: var(--gold-bright); color: var(--gold-bright); background: rgba(66, 50, 20, 0.72); }
+
+    #drawer-body {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-right: 2px;
+    }
+
+    .item-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 9px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(18, 21, 31, 0.84);
+    }
+    .item-row.equipped { border-color: var(--gold-bright); background: rgba(62, 46, 18, 0.56); }
+    .item-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 4px;
+      border: 1px solid rgba(206, 168, 96, 0.3);
+      background: rgba(8, 10, 15, 0.9);
+      object-fit: contain;
+      flex: 0 0 auto;
+    }
+    .item-info { flex: 1 1 auto; min-width: 0; }
+    .item-info strong { display: block; font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .item-info span { font: 500 10.5px/1.25 var(--mono); color: var(--muted); }
+    .item-action {
+      padding: 6px 10px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: rgba(48, 37, 18, 0.9);
+      color: var(--gold-bright);
+      font: 700 11px/1 var(--sans);
+      text-transform: uppercase;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .item-action:disabled { opacity: 0.42; cursor: not-allowed; }
+    .item-action.equipped-tag { border-color: var(--emerald); color: #a7f5cb; background: rgba(16, 44, 28, 0.84); cursor: default; }
+
+    .ladder-card {
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(18, 21, 30, 0.78);
+    }
+    .ladder-card.current { border-color: var(--gold-bright); background: rgba(66, 50, 20, 0.56); }
+    .ladder-card.done { border-color: rgba(68, 196, 125, 0.42); opacity: 0.7; }
+    .ladder-card strong { display: block; color: var(--gold-bright); font-family: var(--serif); font-size: 13px; }
+    .ladder-card span { color: var(--muted); font: 500 11px/1.2 var(--mono); }
+
+    .field-label {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font: 600 11px/1.2 var(--sans);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+    select {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: #10131c;
+      color: var(--text);
+      font: 500 13px/1.3 var(--sans);
+    }
+
+    #error-toast {
+      position: fixed;
+      left: 50%;
+      bottom: 84px;
+      transform: translateX(-50%);
+      z-index: 65;
+      max-width: min(520px, 92vw);
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 88, 100, 0.65);
+      background: rgba(56, 12, 18, 0.94);
+      color: #ffd6da;
+      font-size: 12px;
+      text-align: center;
+    }
+    #error-toast:empty { display: none; }
+
+    .drawer-foot {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-top: 6px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .drawer-foot a { color: var(--gold); text-decoration: none; font-weight: 600; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); border: 0; }
+  </style>
+</head>
+<body class="cinematic">
+  <canvas id="viewport" aria-label="Infinity Blade 3D viewport"></canvas>
+  <canvas id="vfx-canvas" aria-hidden="true"></canvas>
+
+  <div id="lb-top" class="letterbox"></div>
+  <div id="lb-bot" class="letterbox"></div>
+
+  <div id="loading-banner" aria-live="polite"></div>
+  <div id="error-toast" role="alert"></div>
+
+  <!-- 1. Title Screen (Live 3D Sweeping Citadel Pan + Real B_FrontEnd T_Title Logo) -->
+  <section id="title-screen" aria-label="Infinity Blade Title">
+    <div class="title-crest">
+      <img id="title-logo-img" alt="Infinity Blade" hidden>
+      <h1 id="title-logo-fallback">Infinity Blade</h1>
+      <p id="title-sub">Bloodline I · The Dark Citadel</p>
+    </div>
+
+    <div class="title-actions">
+      <button type="button" id="btn-begin-story" class="ib-cta-btn" disabled>Initializing 3D…</button>
+      <div class="title-sub-row">
+        <button type="button" id="btn-title-character" class="ghost-btn">Character &amp; Free Duel</button>
+        <button type="button" id="btn-title-prologue" class="ghost-btn">Replay Prologue</button>
+        <button type="button" id="btn-title-mute" class="ghost-btn">Sound On</button>
+      </div>
+      <label id="apk-drop-bar" for="apk-input">
+        <input type="file" id="apk-input" class="sr-only" accept=".apk">
+        <span id="apk-status">Detecting local infinity-blade-1-0-12.apk…</span>
+      </label>
+    </div>
+  </section>
+
+  <!-- 2. Story Prologue / Voice Subtitles & Branching Choice Layer -->
+  <section id="story-layer" hidden aria-live="polite">
+    <div id="bloodline-card">
+      <span id="bloodline-card-eyebrow">20 Years Later</span>
+      <span id="bloodline-card-title">Bloodline I</span>
+    </div>
+    <div id="story-choices" hidden></div>
+    <div id="subtitle-box">
+      <span id="subtitle-speaker"></span>
+      <span id="subtitle-text"></span>
+    </div>
+    <button type="button" id="skip-story-btn" class="ghost-btn">Skip ▸</button>
+  </section>
+
+  <!-- 3. Boss Intro Buildup Nameplate -->
+  <div id="boss-intro-banner" hidden>
+    <img id="intro-boss-portrait" alt="" hidden>
+    <div>
+      <div id="intro-boss-title">Iron Guard</div>
+      <div id="intro-boss-sub">Level 2 · Citadel Guardian</div>
+    </div>
+  </div>
+
+  <!-- 4. Citadel Exploration HUD -->
+  <header id="explore-hud" hidden>
+    <div class="explore-loc">
+      <span id="explore-bloodline">Bloodline I · Lv.1 · 100 Gold</span>
+      <span id="explore-stage-name">Outer Citadel Gate</span>
+    </div>
+    <div class="top-center-tools">
+      <button type="button" id="explore-vault-btn" class="icon-pill vault-pill" hidden>Secret Vault</button>
+      <button type="button" id="explore-char-btn" class="icon-pill">Character</button>
+      <button type="button" id="explore-mute-btn" class="icon-pill">Sound On</button>
+      <button type="button" id="explore-title-btn" class="icon-pill">Title</button>
+    </div>
+  </header>
+  <div id="explore-tip" hidden>Drag to Look Around · Tap Glowing Rings to Advance, Loot, or Engage</div>
+
+  <!-- 5. Authentic Infinity Blade Combat HUD -->
+  <header id="combat-hud" hidden>
+    <div class="hero-hud" aria-label="Hero vitals">
+      <div class="bar-head">
+        <span class="bar-title" id="hero-lvl-label">Siris · Lv.1</span>
+        <span class="bar-num" id="player-hp-text">150 / 150</span>
+      </div>
+      <div class="ib-bar"><div id="player-hp-fill" class="ib-bar-fill"></div></div>
+      <div class="gauge-row">
+        <button type="button" id="btn-super" class="circle-gauge" title="Super Attack (Q)">
+          <img id="super-empty-img" class="gauge-base" alt="" hidden>
+          <img id="super-full-img" class="gauge-fill-img" alt="" hidden>
+          <span class="gauge-fallback">SUPER</span>
+        </button>
+        <button type="button" id="btn-magic" class="circle-gauge" title="Magic Ring (E)">
+          <img id="magic-empty-img" class="gauge-base" alt="" hidden>
+          <img id="magic-full-img" class="gauge-fill-img" alt="" hidden>
+          <span class="gauge-fallback" id="magic-label">HEAL</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="top-center-tools">
+      <button type="button" id="combat-char-btn" class="icon-pill">Character</button>
+      <button type="button" id="combat-mute-btn" class="icon-pill">Sound On</button>
+    </div>
+
+    <div class="boss-hud" aria-label="Titan vitals">
+      <div class="boss-hud-bars">
+        <div class="bar-head">
+          <span class="bar-title" id="boss-name">Iron Guard</span>
+          <span class="bar-num" id="boss-hp-text">Lv.2 · 240 / 240</span>
+        </div>
+        <div class="ib-bar"><div id="boss-hp-fill" class="ib-bar-fill"></div></div>
+      </div>
+      <img id="hud-boss-portrait" alt="" hidden>
+    </div>
+  </header>
+
+  <div id="callout" aria-live="polite"></div>
+
+  <!-- Authentic Bottom Combat Controls: Curved Dodge L/R + Real B_UI Shield Button -->
+  <nav id="controls" hidden aria-label="Combat controls">
+    <button type="button" id="btn-dodge-left" class="dodge-btn" aria-label="Dodge Left">
+      <span class="chevron">❮</span>
+      <span class="key-hint">DODGE (A)</span>
+    </button>
+
+    <div class="shield-wrap">
+      <button type="button" id="btn-block" aria-pressed="false" aria-label="Hold to Block">
+        <img id="shield-btn-img" alt="" hidden>
+        <span class="shield-label">BLOCK</span>
+      </button>
+      <div class="shield-pips"><div id="shield-fill"></div></div>
+    </div>
+
+    <button type="button" id="btn-dodge-right" class="dodge-btn" aria-label="Dodge Right">
+      <span class="chevron">❯</span>
+      <span class="key-hint">DODGE (D)</span>
+    </button>
+  </nav>
+
+  <!-- 6. Victory / Defeat Result Banner -->
+  <section id="result-banner" hidden data-mode="victory">
+    <h2 id="result-title">Victory</h2>
+    <p id="result-sub">Iron Guard vanquished!</p>
+    <div id="result-rewards"></div>
+    <div class="result-btns">
+      <button type="button" id="btn-result-vault" class="ib-cta-btn vault-cta" hidden>Descend into Secret Vault</button>
+      <button type="button" id="btn-result-continue" class="ib-cta-btn">Continue</button>
+      <button type="button" id="btn-result-character" class="ghost-btn">Character &amp; Store</button>
+    </div>
+  </section>
+
+  <!-- 7. Character / 3D Armory / Store / Bloodline / Free Duel Side Drawer -->
+  <aside id="character-drawer" hidden aria-label="Character & Store">
+    <div class="drawer-head">
+      <h2>Character &amp; Store</h2>
+      <button type="button" id="close-drawer-btn" class="icon-pill">Resume</button>
+    </div>
+    <div class="stats-strip" id="drawer-strip">
+      <span>Bloodline 1</span>
+      <span>Lv.1</span>
+      <span>100 Gold</span>
+      <span>0 SP</span>
+    </div>
+    <div class="cat-tabs">
+      <button type="button" class="cat-btn active" data-cat="sword">Swords</button>
+      <button type="button" class="cat-btn" data-cat="shield">Shields</button>
+      <button type="button" class="cat-btn" data-cat="armor">Armor</button>
+      <button type="button" class="cat-btn" data-cat="helmet">Helms</button>
+      <button type="button" class="cat-btn" data-cat="ring">Rings</button>
+      <button type="button" class="cat-btn" data-cat="stats">Stats</button>
+      <button type="button" class="cat-btn" data-cat="citadel">Citadel</button>
+      <button type="button" class="cat-btn" data-cat="free">Free Duel</button>
+    </div>
+    <div id="drawer-body"></div>
+    <div class="drawer-foot">
+      <span id="backend-pill">Loading…</span>
+      <a href="./tools/explorer/">UE3 Explorer</a>
+    </div>
+  </aside>
+
+  <audio id="bgm" loop preload="none"></audio>
+  <script type="module" src="./game.js"></script>
+</body>
+</html>
