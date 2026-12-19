@@ -1,0 +1,13 @@
+# Ignore proprietary APK, Rust build artifacts, docs, and git metadata from Docker context
+*.apk
+*.xxx
+target/
+docs/
+.git/
+.superpowers/
+.worktrees/
+.DS_Store
+src/
+tests/
+Cargo.toml
+Cargo.lock

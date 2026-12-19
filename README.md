@@ -71,3 +71,17 @@ A browser-playable Rust + WebAssembly (`wgpu` WebGPU / WebGL2) engine that strea
 - `src/scene.rs`, `src/renderer.rs`, `src/game_wasm.rs` — Over-the-shoulder duel framing, `wgpu` 31 WebGPU/WebGL2 renderer (mipmaps, normal perturbation, ACES filmic tone-mapping + sRGB output), and `wasm-bindgen` runtime.
 - `index.html`, `game.js` — Browser HUD, 2D parry/slash VFX canvas, Web Audio voice/SFX/music player, and on-demand APK streamer.
 - `tools/serve.py` — Zero-dependency Python HTTP Range server.
+
+## Deployment (Fly.io + GitHub Actions)
+
+Pushes to `master` automatically test, build the release WebAssembly bundle, and deploy to Fly.io (`infinity-blade-reconstruct`) via `.github/workflows/fly-deploy.yml` using `Dockerfile` and `fly.toml`.
+
+One-time setup:
+1. Create the Fly app (or use an org-scoped token so the workflow creates it automatically):
+   ```bash
+   fly apps create infinity-blade-reconstruct --org personal
+   fly tokens create deploy -a infinity-blade-reconstruct
+   ```
+2. Add the token as repository secret `FLY_API_TOKEN` under **Settings → Secrets and variables → Actions** on GitHub.
+3. Push to `master` (or trigger **Deploy to Fly.io** manually from the Actions tab). On the deployed site, users drag-and-drop or select their own local `infinity-blade-1-0-12.apk`.
+
